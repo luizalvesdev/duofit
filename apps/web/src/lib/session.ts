@@ -1,6 +1,7 @@
 import { db, type ActiveExercise, type ActiveSession, type ActiveSet } from './db'
+import { api } from './api'
 import { cancelRestAlert, prepareRestAlert, scheduleRestAlert } from './restAlert'
-import { flushOutbox } from './sync'
+import { flushOutbox, refreshCache } from './sync'
 import { detectRecords, mergeBest, type Best, type RecordKind, type SetType, type Template } from './workout'
 
 const DEFAULT_REST = 90
@@ -25,8 +26,9 @@ async function prefill(exerciseId: string, count: number): Promise<ActiveSet[]> 
 export async function startSession(template: Template) {
   void prepareRestAlert()
   const exercises: ActiveExercise[] = await Promise.all(
-    template.items.map(async (item) => ({
+    template.items.map(async (item, templateItem) => ({
       exerciseId: item.exerciseId,
+      templateItem,
       restSeconds: item.restSeconds,
       repMin: item.repMin,
       repMax: item.repMax,
@@ -236,6 +238,28 @@ export async function setRest(restEndsAt: number | null) {
 export async function discardSession() {
   void cancelRestAlert()
   await db.active.delete('active')
+}
+
+// Template items whose exercise was swapped during the session, with the new exercise in place.
+// Returns null when there is nothing to write back.
+export async function swappedTemplate(session: ActiveSession) {
+  if (!session.templateId) return null
+  const template = await db.templates.get(session.templateId)
+  if (!template) return null
+  const items = template.items.map(({ exerciseId, targetSets, repMin, repMax, restSeconds, notes }) => ({ exerciseId, targetSets, repMin, repMax, restSeconds, notes }))
+  let swaps = 0
+  for (const block of session.exercises) {
+    const item = block.templateItem === undefined ? undefined : items[block.templateItem]
+    if (!item || item.exerciseId === block.exerciseId) continue
+    item.exerciseId = block.exerciseId
+    swaps++
+  }
+  return swaps ? { template, items, swaps } : null
+}
+
+export async function saveTemplateSwaps({ template, items }: NonNullable<Awaited<ReturnType<typeof swappedTemplate>>>) {
+  await api(`/templates/${template.id}`, { method: 'PUT', body: { name: template.name, weekdays: template.weekdays, items } })
+  await refreshCache()
 }
 
 export async function finishSession() {

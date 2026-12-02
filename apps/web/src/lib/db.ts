@@ -15,6 +15,8 @@ export type ActiveExercise = {
   restSeconds: number
   repMin: number | null
   repMax: number | null
+  // Index of the template item this block came from; lets a mid-workout swap be written back to the template.
+  templateItem?: number
   sets: ActiveSet[]
 }
 

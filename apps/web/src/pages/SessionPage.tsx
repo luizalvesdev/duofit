@@ -22,9 +22,11 @@ import {
   removeSet,
   replaceExercise,
   resumeAfterIdle,
+  saveTemplateSwaps,
   setExerciseRest,
   setRest,
   startClock,
+  swappedTemplate,
   toggleComplete,
   updateSet,
 } from '../lib/session'
@@ -447,7 +449,14 @@ export function SessionPage() {
     if (completed === 0) return alert('Conclua pelo menos uma série antes de finalizar.')
     const pendingSets = totalSets - completed
     if (pendingSets > 0 && !confirm(`${pendingSets} série(s) não concluída(s) serão descartadas. Finalizar?`)) return
+    const swaps = await swappedTemplate(session!)
+    const updateTemplate = swaps !== null && confirm(
+      `Você trocou ${swaps.swaps} exercício(s) neste treino. Atualizar a ficha "${swaps.template.name}" com as trocas?`,
+    )
     setSummary((await finishSession()) ?? null)
+    if (updateTemplate) {
+      saveTemplateSwaps(swaps).catch(() => alert('Não foi possível atualizar a ficha. Editar fichas precisa de internet.'))
+    }
   }
 
   async function discard() {
