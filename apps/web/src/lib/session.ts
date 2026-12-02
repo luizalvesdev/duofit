@@ -203,6 +203,12 @@ export const setExerciseRest = (exerciseIndex: number, restSeconds: number) =>
     if (block) block.restSeconds = Math.min(600, Math.max(0, Math.round(restSeconds)))
   })
 
+export const moveExercise = (from: number, to: number) =>
+  mutate((s) => {
+    const [block] = s.exercises.splice(from, 1)
+    if (block) s.exercises.splice(to, 0, block)
+  })
+
 export const removeExercise = (exerciseIndex: number) =>
   mutate((s) => {
     s.exercises.splice(exerciseIndex, 1)

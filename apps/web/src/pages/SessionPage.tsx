@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { PreviewThumb } from '../components/ExercisePreview'
 import { Collapse } from '../components/Collapse'
 import { useBackClose } from '../lib/backStack'
 import { useDismiss } from '../lib/useDismiss'
+import { useDragReorder } from '../lib/useDragReorder'
 import { Icon } from '../components/Icon'
 import { NumericInput } from '../components/NumericInput'
 import { SwipeToDelete } from '../components/SwipeToDelete'
@@ -17,6 +18,7 @@ import {
   discardSession,
   elapsedSeconds,
   finishSession,
+  moveExercise,
   pauseClock,
   removeExercise,
   removeSet,
@@ -276,7 +278,7 @@ function SetRow({ exercise, block, index, setIndex, number, last, missing, onCom
   )
 }
 
-function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwap }: {
+function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwap, compact, dragged, cardRef, style, handle }: {
   exercise: Exercise | undefined
   block: ActiveExercise
   index: number
@@ -284,14 +286,23 @@ function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwa
   missing: { setIndex: number; fields: ('weight' | 'reps')[] } | null
   onComplete: (setIndex: number) => void
   onSwap: () => void
+  compact: boolean
+  dragged: boolean
+  cardRef: Ref<HTMLElement>
+  style: CSSProperties | undefined
+  handle: HTMLAttributes<HTMLDivElement>
 }) {
   const [menu, setMenu] = useState(false)
   const prSet = block.sets.find((s) => s.records.length > 0)
   const numbers = block.sets.reduce<number[]>((acc, s) => [...acc, (acc.at(-1) ?? 0) + (s.setType === 'warmup' ? 0 : 1)], [])
 
   return (
-    <article className={`overflow-hidden rounded-[20px] border bg-surface ${prSet ? 'border-pr/55' : 'border-line'}`}>
-      {prSet && (
+    <article
+      ref={cardRef}
+      style={style}
+      className={`overflow-hidden rounded-[20px] border bg-surface ${dragged ? 'border-lime-400/60' : prSet ? 'border-pr/55' : 'border-line'}`}
+    >
+      {prSet && !compact && (
         <div role="status" className="flex animate-pop items-center gap-2.5 bg-pr px-3.5 py-2.5 text-pr-ink">
           <Icon name="trophy" size={22} strokeWidth={2.4} />
           <span className="flex flex-1 flex-col">
@@ -306,7 +317,7 @@ function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwa
         </div>
       )}
 
-      <div className="flex items-center gap-3 px-3 pt-3 pb-2">
+      <div {...handle} className={`flex items-center gap-3 px-3 select-none [-webkit-touch-callout:none] ${compact ? 'py-3' : 'pt-3 pb-2'}`}>
         {exercise ? <PreviewThumb exercise={exercise} size="h-13 w-13 rounded-[14px]" /> : <div className="h-13 w-13 rounded-[14px] bg-surface-2" />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="text-base font-semibold">{exercise?.name ?? '…'}</h2>
@@ -319,6 +330,8 @@ function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwa
           <Icon name="dots" size={20} />
         </button>
       </div>
+
+      {!compact && (<>
 
       <Collapse open={menu}>
         <div className="grid gap-2 px-3 pb-2">
@@ -371,6 +384,7 @@ function ExerciseCard({ exercise, block, index, last, missing, onComplete, onSwa
       <button onClick={() => addSet(index)} className="mt-1 flex h-12 w-full items-center justify-center gap-1.5 border-t border-[#232327] font-bold text-lime-400">
         <Icon name="plus" size={18} strokeWidth={2.6} />Série
       </button>
+      </>)}
     </article>
   )
 }
@@ -385,6 +399,10 @@ export function SessionPage() {
   const [missing, setMissing] = useState<{ index: number; setIndex: number; fields: ('weight' | 'reps')[] } | null>(null)
   const [summary, setSummary] = useState<{ sets: number; records: number } | null>(null)
   const now = useNow()
+  const reorder = useDragReorder((from, to) => {
+    setMissing(null)
+    return moveExercise(from, to)
+  }, session?.exercises)
 
   const byId = new Map(exercises.map((e) => [e.id, e]))
   const lastById = new Map(lastPerformance.map((l) => [l.exerciseId, l]))
@@ -518,10 +536,17 @@ export function SessionPage() {
               missing={missing?.index === index ? missing : null}
               onComplete={(setIndex) => complete(index, setIndex)}
               onSwap={() => setSwapping(index)}
+              compact={reorder.active}
+              dragged={reorder.dragging === index}
+              cardRef={reorder.itemRef(index)}
+              style={reorder.itemStyle(index)}
+              handle={reorder.handle(index)}
             />
           ))}
 
-          <p className="text-center text-xs text-muted">Deslize uma série para a esquerda (ou toque no número dela) para excluir.</p>
+          <p className="text-center text-xs text-muted">
+            Deslize uma série para a esquerda (ou toque no número dela) para excluir. Segure o nome de um exercício e arraste para mudar a ordem.
+          </p>
           <button onClick={() => setPicking(true)} className="flex h-13 items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong font-bold text-lime-400">
             <Icon name="plus" size={18} strokeWidth={2.6} />Adicionar exercício
           </button>
