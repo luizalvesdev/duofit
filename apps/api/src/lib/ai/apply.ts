@@ -1,9 +1,10 @@
 import { and, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
 import type { createDb } from '../../db/client'
-import { aiInsights, foods, mealPlanItems, meals, templateExercises, trainingProtocols, workoutTemplates } from '../../db/schema'
+import { aiInsights, aiProfiles, foods, mealPlanItems, meals, templateExercises, trainingProtocols, workoutTemplates } from '../../db/schema'
 import { searchable } from '../search'
 import { activeMeals, MAX_MEALS } from '../../routes/diet'
-import type { DietDraft, DuoDietDraft } from './dietDraft'
+import { allergyFilter, type DietDraft, type DuoDietDraft } from './dietDraft'
+import type { Answers } from './questionnaire'
 import type { DietReview } from './diet'
 import { allExercisesVisible } from '../access'
 import { createTemplate, saveItems, type TemplateInput } from '../templates'
@@ -16,6 +17,18 @@ type Db = ReturnType<typeof createDb>
 export type Insight = typeof aiInsights.$inferSelect
 
 const markApplied = (db: Db, id: string) => db.update(aiInsights).set({ status: 'applied' }).where(eq(aiInsights.id, id))
+
+/**
+ * Last gate before AI-picked foods reach a plan. It reads the allergies as they are now, so a draft generated
+ * before the person listed one (or before a filter fix) is refused too.
+ */
+async function assertNoAllergens(db: Db, userId: string, foodIds: string[]) {
+  const [[profile], rows] = await Promise.all([
+    db.select({ answers: aiProfiles.answers }).from(aiProfiles).where(eq(aiProfiles.userId, userId)),
+    db.select({ category: foods.category, searchName: foods.searchName }).from(foods).where(inArray(foods.id, foodIds)),
+  ])
+  if (rows.some(allergyFilter((profile?.answers ?? {}) as Answers))) throw new HttpError(409, 'allergy_conflict')
+}
 
 /** Applies the chosen swaps of a diet review to the real plan. Nothing is written without this explicit call. */
 export async function applyDietReview(db: Db, userId: string, insight: Insight, swapIndexes: number[]) {
@@ -32,6 +45,7 @@ export async function applyDietReview(db: Db, userId: string, insight: Insight, 
   // The plan was edited after the review was generated.
   if (items.length !== new Set(itemIds).size) throw new HttpError(409, 'plan_changed')
   if (visible.length !== new Set(foodIds).size) throw new HttpError(400, 'unknown_food')
+  await assertNoAllergens(db, userId, foodIds)
 
   const [first, ...rest] = [
     ...chosen.map((s) =>
@@ -97,6 +111,7 @@ export async function applyDietDraft(db: Db, userId: string, insight: Insight) {
     activeMeals(db, userId),
   ])
   if (visible.length !== new Set(foodIds).size) throw new HttpError(400, 'unknown_food')
+  await assertNoAllergens(db, userId, foodIds)
 
   const byName = new Map(current.map((m) => [searchable(m.name), m.id]))
   const created: { id: string; userId: string; name: string; position: number }[] = []
@@ -130,6 +145,8 @@ export async function applyDietDraft(db: Db, userId: string, insight: Insight) {
  */
 export async function applyDuoDietDraft(db: Db, insight: Insight) {
   const draft = insight.output as DuoDietDraft
+  // Checked for everyone before anything is written, so one conflict never leaves the couple half applied.
+  await Promise.all(draft.members.map((m) => assertNoAllergens(db, m.userId, m.meals.flatMap((meal) => meal.items.map((i) => i.foodId)))))
   for (const member of draft.members) {
     const userId = member.userId
     const memberMeals = member.meals.filter((m) => m.items.length)

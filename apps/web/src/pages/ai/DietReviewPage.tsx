@@ -50,7 +50,9 @@ function Review({ insight }: { insight: Insight<DietReview> }) {
       setError(
         e instanceof ApiError && e.code === 'plan_changed'
           ? 'O plano mudou depois dessa revisão. Gere uma nova revisão.'
-          : 'Não foi possível aplicar as trocas.',
+          : e instanceof ApiError && e.code === 'allergy_conflict'
+            ? aiErrorMessage(e)
+            : 'Não foi possível aplicar as trocas.',
       )
       setApplying(false)
     }

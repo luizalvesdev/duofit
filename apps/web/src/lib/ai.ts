@@ -108,6 +108,7 @@ const messages: Record<string, string> = {
   ai_not_configured: 'A IA ainda não está configurada neste servidor.',
   ai_questionnaire_incomplete: 'Responda o questionário antes de gerar o treino.',
   too_many_meals: 'Você já tem o máximo de refeições. Remova alguma e tente de novo.',
+  allergy_conflict: 'Tem alimento aqui que bate com as alergias do questionário. Gere de novo ou troque esse alimento.',
   future_week: 'Essa semana ainda não aconteceu.',
 }
 

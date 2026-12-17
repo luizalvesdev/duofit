@@ -12,7 +12,7 @@ import { applyDietDraft, applyDietReview, applyWorkoutChat, applyWorkoutDraft } 
 import { AiError, HttpError } from '../lib/ai/errors'
 import { weekContext } from '../lib/ai/context'
 import { buildDietReview, dietPlanContext, dietReviewModelSchema } from '../lib/ai/diet'
-import { buildDietDraft, dietDraftContext, dietDraftModelSchema, improveMealSchema, macroWarnings, mealItemsFromModel, sumItems, type DietDraft, type DuoDietDraft, type DuoMember } from '../lib/ai/dietDraft'
+import { allergyFilter, buildDietDraft, dietDraftContext, dietDraftModelSchema, improveMealSchema, macroWarnings, mealItemsFromModel, sumItems, type DietDraft, type DuoDietDraft, type DuoMember } from '../lib/ai/dietDraft'
 import { hashInput } from '../lib/ai/guard'
 import { DIET_DRAFT_TASK, DIET_LABEL_TASK, DIET_MEAL_TASK, DIET_TASK, PING_TASK, PROMPT_VERSION, systemFor, WEEK_TASK, WORKOUT_CHAT_TASK, WORKOUT_TASK } from '../lib/ai/prompts'
 import { buildWorkoutChat, chatMessageSchema, workoutChatContext, workoutChatModelSchema } from '../lib/ai/workoutChat'
@@ -399,6 +399,9 @@ export const aiRoutes = new Hono<AppEnv>()
 
       // Explicit override: foods the user names in the instruction are added to the candidates even when their
       // restrictions would normally exclude them — they asked for this specific food in this specific meal.
+      // Allergies are the exception: those are never overridden.
+      const allergic = allergyFilter(answers)
+      if (body.product && allergic({ category: null, searchName: searchable(body.product.name) })) throw new HttpError(409, 'allergy_conflict')
       const STOP = new Set(['troque', 'troca', 'por', 'com', 'sem', 'para', 'pra', 'mais', 'menos', 'adicione', 'adiciona', 'coloque', 'coloca', 'lata', 'fatia', 'fatias', 'colher', 'colheres', 'uma', 'duas', 'dois', 'gramas', 'que', 'uns', 'umas'])
       const terms = searchable(body.instruction).split(' ').filter((t) => t.length >= 3 && !STOP.has(t))
       if (terms.length) {
@@ -411,7 +414,7 @@ export const aiRoutes = new Hono<AppEnv>()
           .limit(12)
         let n = ctx.input.candidates.length
         for (const f of extra) {
-          if (existing.has(f.id)) continue
+          if (existing.has(f.id) || allergic({ category: f.category, searchName: searchable(f.name) })) continue
           existing.add(f.id)
           n += 1
           ctx.byN.set(n, { ...f, searchName: searchable(f.name), ownerId: null })

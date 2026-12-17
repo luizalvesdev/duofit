@@ -4,6 +4,8 @@ import type { createDb } from '../../db/client'
 import { foods } from '../../db/schema'
 import { activeMeals, loadPlan } from '../../routes/diet'
 import { currentGoal } from '../stats'
+import { searchable } from '../search'
+import { allergyFilter, eaterFilter } from './dietDraft'
 import type { Answers } from './questionnaire'
 
 type Db = ReturnType<typeof createDb>
@@ -11,6 +13,8 @@ type Db = ReturnType<typeof createDb>
 const round1 = (n: number) => Math.round(n * 10) / 10
 const MAX_CANDIDATE_FOODS = 30
 const CANDIDATES_PER_ITEM = 5
+// Read more than needed: foods the person can't or won't eat are dropped afterwards.
+const CANDIDATE_POOL = 60
 
 export type Macros = { kcal: number; proteinG: number; carbsG: number; fatG: number }
 type Per100 = { kcal: number; protein: number; carbs: number; fat: number; fiber: number }
@@ -31,10 +35,12 @@ const sumMacros = (list: Macros[]): Macros => ({
 
 type Candidate = { id: string; name: string } & Per100
 
-async function candidatesFor(db: Db, userId: string, food: { id: string; category: string | null } & Per100) {
+type CanEat = ReturnType<typeof eaterFilter>
+
+async function candidatesFor(db: Db, userId: string, food: { id: string; category: string | null } & Per100, canEat: CanEat) {
   if (!food.category) return []
-  return db
-    .select({ id: foods.id, name: foods.name, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat, fiber: foods.fiber })
+  const rows = await db
+    .select({ id: foods.id, name: foods.name, searchName: foods.searchName, category: foods.category, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat, fiber: foods.fiber })
     .from(foods)
     .where(
       and(
@@ -46,7 +52,8 @@ async function candidatesFor(db: Db, userId: string, food: { id: string; categor
     .orderBy(
       sql`abs(${foods.kcal} - ${food.kcal}) / 10 + abs(${foods.protein} - ${food.protein}) + abs(${foods.carbs} - ${food.carbs}) + abs(${foods.fat} - ${food.fat})`,
     )
-    .limit(CANDIDATES_PER_ITEM)
+    .limit(CANDIDATE_POOL)
+  return rows.filter(canEat).slice(0, CANDIDATES_PER_ITEM)
 }
 
 /**
@@ -57,8 +64,12 @@ export async function dietPlanContext(db: Db, userId: string, answers: Answers) 
   const [plan, mealList, goal] = await Promise.all([loadPlan(db, userId), activeMeals(db, userId), currentGoal(db, userId)])
   const mealName = new Map(mealList.map((m) => [m.id, m.name]))
 
+  const canEat = eaterFilter(answers)
+  const allergic = allergyFilter(answers)
+  const conflicts = [...new Set(plan.filter((p) => allergic({ category: p.food.category, searchName: searchable(p.food.name) })).map((p) => p.food.name))]
+
   const distinct = [...new Map(plan.map((p) => [p.food.id, p.food])).values()].slice(0, MAX_CANDIDATE_FOODS)
-  const candidateLists = await Promise.all(distinct.map((f) => candidatesFor(db, userId, f)))
+  const candidateLists = await Promise.all(distinct.map((f) => candidatesFor(db, userId, f, canEat)))
   const candidatesByFood = new Map<string, Candidate[]>(distinct.map((f, i) => [f.id, candidateLists[i]]))
 
   const items = plan.map((p) => {
@@ -100,7 +111,7 @@ export async function dietPlanContext(db: Db, userId: string, answers: Answers) 
     items,
   }
 
-  return { hasPlan: items.length > 0, input, totals, target }
+  return { hasPlan: items.length > 0, input, totals, target, conflicts }
 }
 
 export const dietReviewModelSchema = z.object({
@@ -154,7 +165,11 @@ export function buildDietReview(ctx: Awaited<ReturnType<typeof dietPlanContext>>
 
   return {
     summary: model.summary,
-    issues: model.issues,
+    // Found in code, so it never depends on the model noticing.
+    issues: [
+      ...ctx.conflicts.map((name) => ({ issue: `${name} está no seu plano e bate com as suas alergias.`, why: 'Tire ou troque esse alimento antes de seguir o plano.' })),
+      ...model.issues,
+    ],
     tips: model.tips,
     target: ctx.target,
     totals: ctx.totals,

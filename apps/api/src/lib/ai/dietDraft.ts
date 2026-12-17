@@ -57,14 +57,16 @@ type FoodLike = { category: string | null; searchName: string }
  * `key` is tested against what the person wrote; a match drops every food in `category` or whose name matches `name`.
  */
 const GROUPS: { key: RegExp; category?: string; name?: RegExp }[] = [
-  { key: /fruto do mar|frutos do mar|marisco|camarao|lula|polvo|ostra|siri|caranguejo|mexilhao|lagosta|peixe|pescado/, category: 'Pescados e frutos do mar' },
-  { key: /\bovo\b|\bovos\b|clara de ovo|gema/, category: 'Ovos e derivados' },
+  { key: /fruto do mar|frutos do mar|marisco|camarao|lula|polvo|ostra|siri|caranguejo|mexilhao|lagosta|peixe|pescado|crustaceo|molusco|atum|sardinha|salmao|bacalhau/, category: 'Pescados e frutos do mar', name: /camarao|caranguejo|siri|lagosta|\blula\b|polvo|marisco|mexilhao|ostra|peixe|pescad|atum|sardinha|salmao|bacalhau|merluza|tilapia/ },
+  { key: /\bovo\b|\bovos\b|clara de ovo|gema/, category: 'Ovos e derivados', name: /\bovos?\b|omelete|maionese/ },
   { key: /\bleite\b|lactose|laticinio/, category: 'Leite e derivados', name: DAIRY_NAME },
   { key: /porco|suin|bacon|pernil|toucinho|panceta|presunto|lombo canadense|tender/, name: /suin|porco|pernil|bacon|toucinho|panceta|presunto|tender/ },
   { key: /frango|galinha|\bave\b/, name: /^(?!ovo).*(frango|galinha)/ },
   { key: /\bcarne|\bboi\b|bovin|\bvaca\b/, category: 'Carnes e derivados' },
   { key: /amendoim/, name: /amendoim/ },
-  { key: /soja|tofu/, name: /soja|tofu/ },
+  { key: /soja|tofu/, name: /soja|tofu|shoyu/ },
+  { key: /\bnoz|castanha|amendoa|avela|pistache|macadamia|peca\b|oleaginosa/, name: /\bnoz|castanha|amendoa|avela|pistache|macadamia|\bpeca\b/ },
+  { key: /gluten|trigo|celiac/, name: GLUTEN_NAME },
 ]
 
 // One thing the person won't eat: a food group or a literal word, optionally with an exception kept in ("frango
@@ -76,14 +78,20 @@ const EXCEPT = / exceto | excet | menos | so | somente /
 // "só como frango, ovo, carnes" inside a list of things to avoid: from there on it lists what the person DOES eat.
 const ONLY_EATS = /(^|[^a-z])(so|apenas|somente) (como|gosto|consumo|aceito)([^a-z]|$).*/s
 
-/** Parses a free-text field ("porco, frango exceto peito de frango") into ban rules, one per listed item. */
-export function parseBans(text: string): BanRule[] {
+// Singular form, so "nozes" reaches "noz" and "pães" reaches "pão".
+const stem = (w: string) => w.replace(/(oes|aes)$/, 'ao').replace(/([rz])es$/, '$1').replace(/s$/, '')
+
+/**
+ * Parses a free-text field ("porco, frango exceto peito de frango") into ban rules, one per listed item.
+ * `strict` (allergies) applies every group an item mentions, not only the first.
+ */
+export function parseBans(text: string, strict = false): BanRule[] {
   // Split before `searchable`, which drops the punctuation that separates the items.
   const plain = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   const clauses = plain
     .replace(ONLY_EATS, '')
     .replace(/[,;]\s*(?=(exceto|excet|menos)\b)/g, ' ')
-    .split(/[,;.\n/]|\se\s/)
+    .split(/[,;.\n/]|\s(?:e|ou)\s/)
     .map(searchable)
     .filter(Boolean)
   const rules: BanRule[] = []
@@ -93,22 +101,30 @@ export function parseBans(text: string): BanRule[] {
     // Drop words shared with the ban ("frango" in "peito de frango") so the exception stays specific (just "peito").
     const exceptWords = (exceptPart ?? '').split(' ').filter((w) => w.length >= 3 && !banWords.has(w))
     const except = exceptWords.length ? new RegExp(exceptWords.join('|')) : undefined
-    const group = GROUPS.find((g) => g.key.test(banPart))
-    if (group) rules.push({ category: group.category, name: group.name, except })
-    else for (const w of banPart.split(' ').filter((w) => w.length >= 3)) rules.push({ token: w, except })
+    const matches = GROUPS.filter((g) => g.key.test(banPart))
+    const groups = strict ? matches : matches.slice(0, 1)
+    if (groups.length) for (const g of groups) rules.push({ category: g.category, name: g.name, except })
+    else for (const w of banPart.split(' ').filter((w) => w.length >= 3)) rules.push({ token: stem(w), except })
   }
   return rules
 }
 
 const ruleHits = (f: FoodLike, r: BanRule) => {
-  const hit = (r.category && f.category === r.category) || (r.name && r.name.test(f.searchName)) || (r.token && f.searchName.split(' ').includes(r.token))
+  const hit = (r.category && f.category === r.category) || (r.name && r.name.test(f.searchName)) || (r.token && f.searchName.split(' ').some((w) => stem(w) === r.token))
   return !!hit && !(r.except && r.except.test(f.searchName))
+}
+
+/** Predicate for foods that hit the person's allergies. Nothing the person asks for overrides it. */
+export function allergyFilter(answers: Answers) {
+  const bans = parseBans(answers.allergies ?? '', true)
+  return (f: FoodLike) => bans.some((r) => ruleHits(f, r))
 }
 
 /** Builds a reusable predicate `canEat(food)` for one person from their restrictions, allergies and dislikes. */
 export function eaterFilter(answers: Answers) {
-  const bans = [...parseBans(answers.allergies ?? ''), ...parseBans(answers.dislikedFoods ?? '')]
-  return (f: FoodLike) => !excludedByRestrictions(f, answers) && !bans.some((r) => ruleHits(f, r))
+  const bans = parseBans(answers.dislikedFoods ?? '')
+  const allergic = allergyFilter(answers)
+  return (f: FoodLike) => !allergic(f) && !excludedByRestrictions(f, answers) && !bans.some((r) => ruleHits(f, r))
 }
 
 function score(f: { category: string | null; searchName: string; name: string }) {
