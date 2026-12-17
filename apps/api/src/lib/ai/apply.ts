@@ -1,12 +1,14 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, or } from 'drizzle-orm'
 import type { createDb } from '../../db/client'
-import { aiInsights, foods, mealPlanItems, meals, workoutTemplates } from '../../db/schema'
+import { aiInsights, foods, mealPlanItems, meals, templateExercises, trainingProtocols, workoutTemplates } from '../../db/schema'
 import { searchable } from '../search'
 import { activeMeals, MAX_MEALS } from '../../routes/diet'
 import type { DietDraft, DuoDietDraft } from './dietDraft'
 import type { DietReview } from './diet'
 import { allExercisesVisible } from '../access'
 import { createTemplate, saveItems, type TemplateInput } from '../templates'
+import { endProtocol } from '../protocol'
+import type { WorkoutDraft } from './workout'
 import type { WorkoutChat } from './workoutChat'
 import { HttpError } from './errors'
 
@@ -47,15 +49,39 @@ export async function applyDietReview(db: Db, userId: string, insight: Insight, 
 /**
  * Creates the workout templates the user approved. The client sends the (possibly edited) templates,
  * so they go through the same schema and exercise-access check as a normal template save.
+ * Optionally starts the draft's protocol (ending the running one) and archives the current templates.
+ * Everything runs in one batch, so a failure leaves the old workout intact.
  */
-export async function applyWorkoutDraft(db: Db, userId: string, insight: Insight, templates: TemplateInput[]) {
+export async function applyWorkoutDraft(
+  db: Db,
+  userId: string,
+  insight: Insight,
+  templates: (TemplateInput & { mains?: number })[],
+  { startProtocol = false, replaceCurrent = false } = {},
+) {
   if (templates.length === 0) throw new HttpError(400, 'invalid_selection')
   if (!(await allExercisesVisible(db, userId, templates.flatMap((t) => t.items.map((i) => i.exerciseId))))) {
     throw new HttpError(400, 'unknown_exercise')
   }
 
-  for (const template of templates) await createTemplate(db, userId, template)
-  await markApplied(db, insight.id)
+  const protocol = startProtocol ? (insight.output as WorkoutDraft).protocol : undefined
+  const created = templates.map((t) => ({ id: crypto.randomUUID() as string, ...t }))
+  const mains = Object.fromEntries(created.map((t) => [t.id, Math.min(t.mains ?? 1, t.items.length)]))
+
+  await db.batch([
+    db.insert(workoutTemplates).values(created.map(({ id, name, weekdays }, i) => ({ id, userId, name, weekdays, position: i }))),
+    db.insert(templateExercises).values(created.flatMap((t) => t.items.map((item, position) => ({ ...item, templateId: t.id, position })))),
+    ...(replaceCurrent
+      ? [
+          db
+            .update(workoutTemplates)
+            .set({ archivedAt: new Date() })
+            .where(and(eq(workoutTemplates.userId, userId), isNull(workoutTemplates.archivedAt), notInArray(workoutTemplates.id, created.map((t) => t.id)))),
+        ]
+      : []),
+    ...(protocol ? [endProtocol(db, userId), db.insert(trainingProtocols).values({ userId, ...protocol, mains })] : []),
+    markApplied(db, insight.id),
+  ])
   return { applied: templates.length }
 }
 

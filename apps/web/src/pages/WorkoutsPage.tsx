@@ -1,17 +1,64 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router'
+import { ProtocolPhases } from '../components/ProtocolPhases'
+import { api } from '../lib/api'
 import { db, recentSessions } from '../lib/db'
 import { startSession } from '../lib/session'
-import { nextTemplate, weekdayLabels, weekRank, type Template } from '../lib/workout'
+import { refreshCache } from '../lib/sync'
+import { nextTemplate, protocolStatus, weekdayLabels, weekRank, type Protocol, type Template } from '../lib/workout'
+
+function ProtocolCard({ protocol, templates }: { protocol: Protocol; templates: Template[] }) {
+  const status = protocolStatus(protocol, templates)
+
+  async function end() {
+    if (!confirm('Encerrar este protocolo? As fichas continuam, com as séries e repetições da primeira fase.')) return
+    try {
+      await api('/templates/protocol/end', { method: 'POST' })
+      await refreshCache()
+    } catch {
+      alert('Não foi possível encerrar. Precisa de internet.')
+    }
+  }
+
+  return (
+    <section className="card grid gap-3 p-4">
+      <div className="grid gap-1">
+        <span className="label-caps">Protocolo</span>
+        <h2 className="text-lg font-semibold">{protocol.name}</h2>
+        {status && !status.finished && (
+          <p className="text-sm text-zinc-400">
+            Semana {status.week} de {protocol.weeks} · <b className="text-lime-400">{status.phase.name}</b>
+            {status.deload && ' · semana leve, use cerca de 10% menos carga'}
+          </p>
+        )}
+        {status?.finished && <p className="text-sm text-lime-400">Protocolo concluído. Hora de montar o próximo.</p>}
+        {!status && <p className="text-sm text-zinc-400">As fichas deste protocolo foram excluídas.</p>}
+      </div>
+      <div className="h-2 rounded-full bg-surface-2">
+        <div className="h-full rounded-full bg-lime-400" style={{ width: `${status ? (status.finished ? 100 : ((status.week - 1) / protocol.weeks) * 100) : 0}%` }} />
+      </div>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-zinc-300">Ver fases</summary>
+        <ProtocolPhases phases={protocol.phases} current={status && !status.finished ? status.phase : undefined} />
+        <p className="pb-3 text-xs leading-relaxed text-muted">
+          Bateu o topo das repetições em todas as séries? Suba a carga no próximo treino: 2,5 kg no superior, 5 kg na perna.
+        </p>
+        <button onClick={end} className="text-sm text-red-400">Encerrar protocolo</button>
+      </details>
+      {status?.finished && <Link to="/ia/treino" className="flex h-12 items-center justify-center rounded-[14px] bg-lime-400 font-extrabold text-ink">Montar próximo protocolo</Link>}
+    </section>
+  )
+}
 
 export function WorkoutsPage() {
   const navigate = useNavigate()
   const templates = useLiveQuery(() => db.templates.toArray(), [], [])
   const exercises = useLiveQuery(() => db.exercises.toArray(), [], [])
   const active = useLiveQuery(() => db.active.get('active'), [])
+  const protocol = useLiveQuery(() => db.protocol.toCollection().first(), [])
   const pending = useLiveQuery(() => db.outbox.count(), [], 0)
   const recent = useLiveQuery(recentSessions, [])
-  const nextId = recent && nextTemplate(templates, recent)?.template.id
+  const nextId = recent && nextTemplate(templates, recent, protocol)?.template.id
   const names = new Map(exercises.map((e) => [e.id, e.name]))
 
   async function start(template: Template) {
@@ -51,13 +98,17 @@ export function WorkoutsPage() {
         </Link>
       )}
 
+      {protocol && <ProtocolCard protocol={protocol} templates={templates} />}
+
       {sorted.map((template) => (
         <section key={template.id} className="grid gap-3 card p-4">
           <div className="flex items-start justify-between gap-3">
             <Link to={`/treinos/${template.id}/ver`} className="min-w-0 flex-1">
               <h2 className="text-lg font-semibold">{template.name}</h2>
               <p className="text-sm text-zinc-500">
-                {template.weekdays.length
+                {protocol && template.id in protocol.mains
+                  ? 'Em rodízio no protocolo'
+                  : template.weekdays.length
                   ? template.weekdays.map((d) => weekdayLabels[d]).join(' · ')
                   : 'Sem dia fixo'}
                 {template.id === nextId && <span className="ml-2 text-lime-400">próximo</span>}

@@ -78,6 +78,13 @@
       "when": 1795188351354,
       "tag": "0010_dashing_puppet_master",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797517598981,
+      "tag": "0011_training_protocols",
+      "breakpoints": true
     }
   ]
 }

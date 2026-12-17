@@ -12,6 +12,11 @@ const STEPS = ['Treino', 'Dieta', 'Saúde'] as const
 
 const experienceLabels = { beginner: 'Iniciante (menos de 6 meses)', intermediate: 'Intermediário (6 meses a 2 anos)', advanced: 'Avançado (mais de 2 anos)' }
 const cardioLabels = { none: 'Não quero cardio', some: 'Um pouco', lots: 'Bastante' }
+const sportLabels = { none: 'Não pratico', jiu_jitsu: 'Jiu-jitsu', other_fight: 'Outra luta', running: 'Corrida', team_sport: 'Futebol, vôlei, basquete', other: 'Outro' }
+const sportFrequencyLabels = { '1-2': '1 a 2 vezes', '3-4': '3 a 4 vezes', '5+': '5 ou mais' }
+const sportTimingLabels = { same_day_apart: 'No mesmo dia, com horas de intervalo', same_day_close: 'Um logo após o outro', other_days: 'Em dias diferentes' }
+const focusLabels = { muscle: 'Ganhar massa', performance: 'Render no esporte', both: 'Os dois' }
+const protocolLabels = { '8': '8 semanas', '12': '12 semanas', '16': '16 semanas' }
 const restrictionLabels = { vegetarian: 'Vegetariano', vegan: 'Vegano', lactose_free: 'Sem lactose', gluten_free: 'Sem glúten' }
 const budgetLabels = { low: 'Econômico', medium: 'Médio', high: 'Sem restrição' }
 const screeningLabels = {
@@ -113,7 +118,7 @@ function Form({ initial }: { initial: Answers }) {
             <Chips options={experienceLabels} selected={a.experience ? [a.experience] : []} onToggle={(v) => set({ experience: v })} />
           </Group>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Dias por semana">
+            <Field label="Dias de musculação">
               <Select value={a.daysPerWeek ?? ''} onChange={(e) => set({ daysPerWeek: Number(e.target.value) || undefined })}>
                 <option value="">Escolha</option>
                 {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n} dias</option>)}
@@ -129,7 +134,7 @@ function Form({ initial }: { initial: Answers }) {
           <Group title="Equipamentos disponíveis">
             <Chips<Equipment> options={equipmentLabels} selected={a.equipment} onToggle={(v) => set({ equipment: toggle(a.equipment, v) })} />
           </Group>
-          <Group title="Músculos para dar mais foco (opcional)">
+          <Group title="Músculos para dar mais foco (opcional, até 5)">
             <Chips<Muscle> options={muscleLabels} selected={a.focusMuscles} onToggle={(v) => set({ focusMuscles: toggle(a.focusMuscles, v) })} />
           </Group>
           <Group title="Regiões com lesão ou limitação (opcional)">
@@ -140,6 +145,32 @@ function Form({ initial }: { initial: Answers }) {
           </Field>
           <Group title="Cardio">
             <Chips options={cardioLabels} selected={a.cardio ? [a.cardio] : []} onToggle={(v) => set({ cardio: v })} />
+          </Group>
+          <Group title="Pratica algum esporte?">
+            <Chips options={sportLabels} selected={a.sport ? [a.sport] : []} onToggle={(v) => set({ sport: v })} />
+          </Group>
+          {a.sport && a.sport !== 'none' && (
+            <>
+              <Group title="Quantas vezes por semana">
+                <Chips options={sportFrequencyLabels} selected={a.sportFrequency ? [a.sportFrequency] : []} onToggle={(v) => set({ sportFrequency: v })} />
+                {(a.daysPerWeek ?? 0) >= 5 && (a.sportFrequency === '3-4' || a.sportFrequency === '5+') && (
+                  <p className="text-xs text-amber-300">É bastante treino somado. A IA mantém seus {a.daysPerWeek} dias de musculação, com fichas mais curtas.</p>
+                )}
+              </Group>
+              <Group title="Esporte e musculação caem">
+                <Chips options={sportTimingLabels} selected={a.sportTiming ? [a.sportTiming] : []} onToggle={(v) => set({ sportTiming: v })} />
+              </Group>
+              <Group title="O que você quer da musculação">
+                <Chips options={focusLabels} selected={a.trainingFocus ? [a.trainingFocus] : []} onToggle={(v) => set({ trainingFocus: v })} />
+              </Group>
+            </>
+          )}
+          <Group title="Duração do protocolo">
+            <Chips
+              options={protocolLabels}
+              selected={[String(a.protocolWeeks ?? 12) as keyof typeof protocolLabels]}
+              onToggle={(v) => set({ protocolWeeks: Number(v) as Answers['protocolWeeks'] })}
+            />
           </Group>
         </div>
       )}

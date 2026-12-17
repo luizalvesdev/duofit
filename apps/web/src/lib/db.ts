@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Best, Exercise, RecentSession, RecordKind, SetType, Template, TemplateSwap } from './workout'
+import type { Best, Exercise, Protocol, RecentSession, RecordKind, SetType, Template, TemplateSwap } from './workout'
 
 export type ActiveSet = {
   id: string
@@ -60,6 +60,8 @@ export const db = new Dexie('duofit') as Dexie & {
   active: EntityTable<ActiveSession, 'id'>
   outbox: EntityTable<PendingSession, 'id'>
   recentSessions: EntityTable<RecentSession, 'id'>
+  // At most one row: the protocol in progress.
+  protocol: EntityTable<Protocol, 'id'>
 }
 
 db.version(1).stores({
@@ -79,5 +81,7 @@ db.version(2).stores({}).upgrade((tx) =>
 )
 
 db.version(3).stores({ recentSessions: 'id, startedAt' })
+
+db.version(4).stores({ protocol: 'id' })
 
 export const recentSessions = () => db.recentSessions.orderBy('startedAt').reverse().toArray()

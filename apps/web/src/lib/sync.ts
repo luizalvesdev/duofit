@@ -1,6 +1,6 @@
 import { api, ApiError } from './api'
 import { db, type LastPerformance, type PendingSession } from './db'
-import { applySwaps, type Best, type Exercise, type RecentSession, type SetType, type Template } from './workout'
+import { applySwaps, type Best, type Exercise, type Protocol, type RecentSession, type SetType, type Template } from './workout'
 
 type HistoryResponse = {
   sessions: RecentSession[]
@@ -68,17 +68,20 @@ function lastPerformanceFrom(history: HistoryResponse): LastPerformance[] {
   }))
 }
 
+export const countsForProtocol = (protocol: Protocol, session: RecentSession) =>
+  !!session.templateId && session.templateId in protocol.mains && Date.parse(session.startedAt) >= Date.parse(protocol.startedAt)
+
 // Pull server state into IndexedDB so a workout can run with no connection.
 export async function refreshCache() {
   await flushOutbox()
-  const [{ exercises }, { templates }, history] = await Promise.all([
+  const [{ exercises }, { templates, protocol }, history] = await Promise.all([
     api<{ exercises: Exercise[] }>('/exercises'),
-    api<{ templates: Template[] }>('/templates'),
+    api<{ templates: Template[]; protocol?: Protocol | null }>('/templates'),
     api<HistoryResponse>('/sessions/history'),
   ])
 
-  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance, db.recentSessions, db.outbox], async () => {
-    await Promise.all([db.exercises.clear(), db.templates.clear(), db.bests.clear(), db.lastPerformance.clear(), db.recentSessions.clear()])
+  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance, db.recentSessions, db.protocol, db.outbox], async () => {
+    await Promise.all([db.exercises.clear(), db.templates.clear(), db.bests.clear(), db.lastPerformance.clear(), db.recentSessions.clear(), db.protocol.clear()])
     await db.exercises.bulkPut(exercises)
     // A workout finished while this was loading is still unknown to the server: keep it and its swaps.
     const unsynced = await db.outbox.toArray()
@@ -88,6 +91,10 @@ export async function refreshCache() {
     await db.templates.bulkPut(
       templates.map((t) => ({ ...t, items: applySwaps(t.items, pending.filter((p) => p.templateId === t.id).flatMap((p) => p.swaps)) })),
     )
+    if (protocol) {
+      const extra = unsynced.filter((item) => countsForProtocol(protocol, item.payload as RecentSession)).length
+      await db.protocol.put({ ...protocol, sessionsDone: protocol.sessionsDone + extra })
+    }
     await db.bests.bulkPut(history.records)
     await db.lastPerformance.bulkPut(lastPerformanceFrom(history))
   })

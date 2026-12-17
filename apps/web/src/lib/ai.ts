@@ -1,5 +1,5 @@
 import { ApiError } from './api'
-import type { Equipment, Muscle } from './workout'
+import type { Equipment, Muscle, ProtocolPhase } from './workout'
 
 export type WeekReview = {
   summary: string
@@ -27,6 +27,11 @@ export type Answers = Partial<{
   injuryNotes: string
   focusMuscles: Muscle[]
   cardio: 'none' | 'some' | 'lots'
+  sport: 'none' | 'jiu_jitsu' | 'other_fight' | 'running' | 'team_sport' | 'other'
+  sportFrequency: '1-2' | '3-4' | '5+'
+  sportTiming: 'same_day_apart' | 'same_day_close' | 'other_days'
+  trainingFocus: 'muscle' | 'performance' | 'both'
+  protocolWeeks: 8 | 12 | 16
   mealsPerDay: number
   dietRestrictions: ('vegetarian' | 'vegan' | 'lactose_free' | 'gluten_free')[]
   allergies: string
@@ -48,6 +53,7 @@ export type WorkoutDraft = {
   templates: {
     name: string
     weekdays: number[]
+    mains?: number
     items: {
       exerciseId: string
       exerciseName: string
@@ -59,6 +65,8 @@ export type WorkoutDraft = {
       notes: string | null
     }[]
   }[]
+  // Missing in drafts generated before protocols existed.
+  protocol?: { name: string; weeks: number; sessionsPerWeek: number; phases: ProtocolPhase[] }
   discarded: number
 }
 

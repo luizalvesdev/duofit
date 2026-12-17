@@ -144,7 +144,9 @@ export const aiRoutes = new Hono<AppEnv>()
       'json',
       z.object({
         swapIndexes: z.array(z.number().int().min(0)).max(20).optional(),
-        templates: z.array(templateSchema).max(6).optional(),
+        templates: z.array(templateSchema.extend({ mains: z.number().int().min(0).max(3).optional() })).max(6).optional(),
+        startProtocol: z.boolean().optional(),
+        replaceCurrent: z.boolean().optional(),
         replacePlan: z.boolean().optional(),
       }),
     ),
@@ -160,7 +162,7 @@ export const aiRoutes = new Hono<AppEnv>()
 
       const body = c.req.valid('json')
       if (insight.kind === 'diet_review') return c.json(await applyDietReview(db, userId, insight, body.swapIndexes ?? []))
-      if (insight.kind === 'workout_draft') return c.json(await applyWorkoutDraft(db, userId, insight, body.templates ?? []))
+      if (insight.kind === 'workout_draft') return c.json(await applyWorkoutDraft(db, userId, insight, body.templates ?? [], body))
       if (insight.kind === 'workout_chat') return c.json(await applyWorkoutChat(db, userId, insight))
       if (insight.kind === 'diet_draft') {
         // Replacing the plan is destructive, so the client must say it knows.
@@ -217,7 +219,7 @@ export const aiRoutes = new Hono<AppEnv>()
           system: systemFor(WORKOUT_TASK),
           input: ctx.input,
           schema: workoutDraftModelSchema,
-          maxTokens: 5000,
+          maxTokens: 8000,
           effort: 'medium',
         })
         return { ...result, data: buildWorkoutDraft(ctx, result.data, answers.daysPerWeek!) }

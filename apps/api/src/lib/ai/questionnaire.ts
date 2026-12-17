@@ -21,6 +21,11 @@ export const answersSchema = z
     injuryNotes: z.string().max(500),
     focusMuscles: z.array(z.enum(muscles)).max(muscles.length),
     cardio: z.enum(['none', 'some', 'lots']),
+    sport: z.enum(['none', 'jiu_jitsu', 'other_fight', 'running', 'team_sport', 'other']),
+    sportFrequency: z.enum(['1-2', '3-4', '5+']),
+    sportTiming: z.enum(['same_day_apart', 'same_day_close', 'other_days']),
+    trainingFocus: z.enum(['muscle', 'performance', 'both']),
+    protocolWeeks: z.union([z.literal(8), z.literal(12), z.literal(16)]),
     mealsPerDay: z.number().int().min(2).max(8),
     dietRestrictions: z.array(z.enum(['vegetarian', 'vegan', 'lactose_free', 'gluten_free'])).max(4),
     allergies: z.string().max(300),
@@ -38,3 +43,5 @@ export const answersSchema = z
   .partial()
 
 export type Answers = z.infer<typeof answersSchema>
+
+export const playsSport = (a: Answers) => !!a.sport && a.sport !== 'none'

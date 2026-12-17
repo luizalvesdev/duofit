@@ -10,7 +10,7 @@ import { objectiveLabels, todayIso } from '../lib/nutrition'
 import { startSession } from '../lib/session'
 import type { ProfileResponse } from '../lib/types'
 import { Loading, useApi } from '../lib/useApi'
-import { formatDuration, formatKg, nextTemplate } from '../lib/workout'
+import { formatDuration, formatKg, nextTemplate, protocolStatus } from '../lib/workout'
 import type { Campaign, Feed } from './duo/types'
 
 const avatar = (isMe: boolean) => (isMe ? 'bg-lime-400 text-ink' : 'bg-pr text-pr-ink')
@@ -38,7 +38,7 @@ const dayLabel = (iso: string) => {
 
 function NextWorkout() {
   const navigate = useNavigate()
-  const plan = useLiveQuery(async () => ({ templates: await db.templates.toArray(), recent: await recentSessions() }), [])
+  const plan = useLiveQuery(async () => ({ templates: await db.templates.toArray(), recent: await recentSessions(), protocol: await db.protocol.toCollection().first() }), [])
   const exercises = useLiveQuery(() => db.exercises.toArray(), [], [])
   const active = useLiveQuery(() => db.active.get('active'), [])
   const names = new Map(exercises.map((e) => [e.id, e.name]))
@@ -54,7 +54,7 @@ function NextWorkout() {
   }
 
   if (!plan) return null
-  const next = nextTemplate(plan.templates, plan.recent)
+  const next = nextTemplate(plan.templates, plan.recent, plan.protocol)
   if (!next) {
     return (
       <Link to="/treinos" className="card grid gap-2 p-6">
@@ -65,6 +65,7 @@ function NextWorkout() {
     )
   }
   const { template, last } = next
+  const status = plan.protocol && template.id in plan.protocol.mains ? protocolStatus(plan.protocol, plan.templates) : null
 
   return (
     <div className="grid gap-4 rounded-3xl bg-lime-400 p-6 text-ink">
@@ -77,6 +78,11 @@ function NextWorkout() {
         <p className="text-sm leading-relaxed font-medium opacity-85">
           {template.items.map((i) => names.get(i.exerciseId) ?? '…').join(' · ')}
         </p>
+        {status && !status.finished && (
+          <p className="text-sm font-semibold opacity-75">
+            Semana {status.week} de {plan.protocol!.weeks} · {status.phase.name}{status.deload && ' · semana leve'}
+          </p>
+        )}
         {last && <p className="text-sm font-semibold opacity-75">Último: {last.name}, {dayLabel(last.startedAt)}</p>}
       </Link>
       <button

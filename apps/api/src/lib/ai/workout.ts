@@ -1,12 +1,16 @@
-import { and, eq, isNull, notInArray, or, inArray } from 'drizzle-orm'
+import { and, count, eq, isNull, notInArray, or, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import type { createDb } from '../../db/client'
-import { exercises } from '../../db/schema'
+import { exercises, trainingProtocols } from '../../db/schema'
+import { BLOCK_WEEKS, type ProtocolPhase } from '../protocol'
 import { currentGoal, exerciseBests } from '../stats'
 import { AiError } from './errors'
-import type { Answers } from './questionnaire'
+import { playsSport, type Answers } from './questionnaire'
 
 type Db = ReturnType<typeof createDb>
+
+const DEFAULT_WEEKS = 12
+const MAX_FOCUS = 5
 
 /** Fields the workout draft cannot be generated without. */
 export function missingWorkoutAnswers(a: Answers) {
@@ -40,7 +44,13 @@ export async function workoutDraftContext(db: Db, userId: string, answers: Answe
   const byN = new Map(catalog.map((e, i) => [i + 1, e]))
   const nOf = new Map(catalog.map((e, i) => [e.id, i + 1]))
 
-  const [bests, goal] = await Promise.all([exerciseBests(db, userId), currentGoal(db, userId)])
+  const [bests, goal, [previous]] = await Promise.all([
+    exerciseBests(db, userId),
+    currentGoal(db, userId),
+    db.select({ n: count() }).from(trainingProtocols).where(eq(trainingProtocols.userId, userId)),
+  ])
+  // Marking almost everything as a focus is the same as having none.
+  const focus = answers.focusMuscles ?? []
   const knownBests = bests
     .filter((b) => nOf.has(b.exerciseId))
     .slice(0, 30)
@@ -49,10 +59,15 @@ export async function workoutDraftContext(db: Db, userId: string, answers: Answe
   const input = {
     level: answers.experience,
     daysPerWeek: answers.daysPerWeek,
+    sport: playsSport(answers) ? { name: answers.sport, sessionsPerWeek: answers.sportFrequency ?? '1-2', timing: answers.sportTiming ?? null } : null,
+    trainingFocus: answers.trainingFocus ?? null,
+    protocolWeeks: answers.protocolWeeks ?? DEFAULT_WEEKS,
+    phaseCount: (answers.protocolWeeks ?? DEFAULT_WEEKS) / BLOCK_WEEKS,
+    previousProtocols: previous.n,
     minutesPerSession: answers.minutesPerSession,
     cardio: answers.cardio ?? null,
     objective: goal?.objective ?? null,
-    focusMuscles: answers.focusMuscles ?? [],
+    focusMuscles: focus.length > MAX_FOCUS ? [] : focus,
     injuredRegions: injured,
     injuryNotes: answers.injuryNotes ?? '',
     equipment: answers.equipment,
@@ -71,6 +86,7 @@ export const workoutDraftModelSchema = z.object({
       z.object({
         name: z.string().max(60),
         weekdays: z.array(z.number().int()).max(7),
+        mains: z.number().int(),
         exercises: z
           .array(
             z.object({
@@ -86,6 +102,20 @@ export const workoutDraftModelSchema = z.object({
       }),
     )
     .max(6),
+  protocol: z.object({
+    name: z.string().max(80),
+    phases: z
+      .array(
+        z.object({
+          name: z.string().max(40),
+          focus: z.string().max(250),
+          mains: z.object({ sets: z.number().int(), repMin: z.number().int(), repMax: z.number().int(), restSeconds: z.number().int() }),
+          others: z.object({ setsDelta: z.number().int(), repsDelta: z.number().int(), restDelta: z.number().int() }),
+        }),
+      )
+      .min(1)
+      .max(6),
+  }),
 })
 
 type ModelDraft = z.infer<typeof workoutDraftModelSchema>
@@ -96,6 +126,8 @@ export type WorkoutDraft = {
   templates: {
     name: string
     weekdays: number[]
+    /** How many of the first items are main lifts. */
+    mains: number
     items: {
       exerciseId: string
       exerciseName: string
@@ -107,6 +139,7 @@ export type WorkoutDraft = {
       notes: string | null
     }[]
   }[]
+  protocol: { name: string; weeks: number; sessionsPerWeek: number; phases: ProtocolPhase[] }
   discarded: number
 }
 
@@ -163,35 +196,66 @@ export function mapItems(byN: Map<number, CatalogEntry>, exercises: ModelDraft['
   return items
 }
 
+// Training days by how many there are, spread so a short week rests between workouts. Always Monday first.
+const SPREAD: Record<number, number[]> = { 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5] }
+
+// A short base repeated in rotation. One different template per day is too much variation to progress on.
+const MAX_TEMPLATES = 4
+
+/** Turns the model's phases into exactly one per block. The first is the templates as written. */
+function buildPhases(phases: ModelDraft['protocol']['phases'], count: number): ProtocolPhase[] {
+  return Array.from({ length: count }, (_, i) => {
+    const p = phases[Math.min(i, phases.length - 1)]
+    const base = { name: p.name.trim() || `Fase ${i + 1}`, focus: p.focus.trim() }
+    if (i === 0) return { ...base, mains: null, others: { setsDelta: 0, repsDelta: 0, restDelta: 0 } }
+    const repMin = clamp(p.mains.repMin, 1, 20)
+    return {
+      ...base,
+      mains: {
+        sets: clamp(p.mains.sets, 2, 6),
+        repMin,
+        repMax: Math.max(repMin, clamp(p.mains.repMax, 1, 25)),
+        restSeconds: clamp(p.mains.restSeconds, 60, 300),
+      },
+      others: {
+        setsDelta: clamp(p.others.setsDelta, -2, 1),
+        repsDelta: clamp(p.others.repsDelta, -4, 6),
+        restDelta: clamp(p.others.restDelta, -60, 60),
+      },
+    }
+  })
+}
+
 /**
  * Maps the model's numeric ids back to real exercises and enforces the same limits as the template editor.
- * Weekdays are unique across templates and capped at the days the person said they can train, and every
- * template ends up with at least one fixed day.
+ * The templates rotate over the person's training days (ABC on 6 days: A Mon/Thu, B Tue/Fri, C Wed/Sat).
+ * The model's own weekday guesses are ignored so the sequence is always predictable.
  */
 export function buildWorkoutDraft(
   ctx: Awaited<ReturnType<typeof workoutDraftContext>>,
   model: ModelDraft,
   daysPerWeek: number,
 ): WorkoutDraft {
-  const usedDays = new Set<number>()
-  let proposed = 0
-  const templates: WorkoutDraft['templates'] = []
-
-  for (const t of model.templates) {
-    proposed += t.exercises.length
-    const items = mapItems(ctx.byN, t.exercises)
-    if (items.length === 0) continue
-
-    // Fichas take weekdays in order, Monday first: 1st ficha Monday, 2nd Tuesday, 3rd Wednesday… The model's
-    // own weekday guesses are ignored so the sequence is always predictable, capped at the days they can train.
-    const day = DAY_ORDER[usedDays.size]
-    const weekdays = day !== undefined && usedDays.size < daysPerWeek ? [day] : []
-    weekdays.forEach((d) => usedDays.add(d))
-    templates.push({ name: t.name.trim() || `Treino ${templates.length + 1}`, weekdays, items })
-  }
+  const proposed = model.templates.reduce((s, t) => s + t.exercises.length, 0)
+  const templates: WorkoutDraft['templates'] = model.templates
+    .map((t, i) => {
+      const items = mapItems(ctx.byN, t.exercises)
+      return { name: t.name.trim() || `Treino ${i + 1}`, weekdays: [] as number[], mains: clamp(t.mains, 0, Math.min(3, items.length)), items }
+    })
+    .filter((t) => t.items.length > 0)
+    .slice(0, Math.min(daysPerWeek, MAX_TEMPLATES))
 
   if (templates.length === 0) throw new AiError('ai_invalid_output', 502, 'The draft had no usable exercises')
-  fillMissingDays(templates, daysPerWeek)
+  const days = SPREAD[daysPerWeek] ?? DAY_ORDER.slice(0, daysPerWeek)
+  days.forEach((day, i) => templates[i % templates.length].weekdays.push(day))
+
   const kept = templates.reduce((s, t) => s + t.items.length, 0)
-  return { rationale: model.rationale, split: model.split, templates, discarded: proposed - kept }
+  const { protocolWeeks: weeks, phaseCount } = ctx.input
+  const protocol = {
+    name: model.protocol.name.trim() || `Protocolo de ${weeks} semanas`,
+    weeks,
+    sessionsPerWeek: daysPerWeek,
+    phases: buildPhases(model.protocol.phases, phaseCount),
+  }
+  return { rationale: model.rationale, split: model.split, templates, protocol, discarded: proposed - kept }
 }

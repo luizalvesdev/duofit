@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { createDb } from '../../db/client'
 import { exercises, templateExercises, workoutTemplates } from '../../db/schema'
 import { fillMissingDays, mapItems, workoutDraftContext, workoutDraftModelSchema, type WorkoutDraft } from './workout'
+import { activeProtocol, BLOCK_WEEKS } from '../protocol'
 import type { Answers } from './questionnaire'
 
 type Db = ReturnType<typeof createDb>
@@ -66,8 +67,18 @@ export async function workoutChatContext(db: Db, userId: string, answers: Answer
       })),
   }))
 
+  const protocol = await activeProtocol(db, userId)
+  const { phaseCount: _count, protocolWeeks: _weeks, previousProtocols: _previous, ...profile } = base.input
+  const week = protocol ? Math.floor(protocol.sessionsDone / protocol.sessionsPerWeek) + 1 : 0
+
   const input = {
-    ...base.input,
+    ...profile,
+    protocol: protocol && {
+      name: protocol.name,
+      weeks: protocol.weeks,
+      week: Math.min(week, protocol.weeks),
+      phases: protocol.phases.map((p, i) => ({ ...p, weeks: `${i * BLOCK_WEEKS + 1}-${(i + 1) * BLOCK_WEEKS}` })),
+    },
     catalog: [...byN].map(([n, e]) => ({ n, name: e.name, muscle: e.muscle, equipment: e.equipment })),
     workout: current.map(({ id: _id, ...t }) => t),
     conversation,
@@ -75,7 +86,7 @@ export async function workoutChatContext(db: Db, userId: string, answers: Answer
   return { input, byN, current, daysPerWeek: answers.daysPerWeek ?? 7 }
 }
 
-const templateModel = workoutDraftModelSchema.shape.templates.element
+const templateModel = workoutDraftModelSchema.shape.templates.element.omit({ mains: true })
 
 export const workoutChatModelSchema = z.object({
   reply: z.string().max(2000),

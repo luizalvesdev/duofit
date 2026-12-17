@@ -1,3 +1,5 @@
+import { DIET_EVIDENCE, evidenceBlock, TRAINING_EVIDENCE } from './evidence'
+
 /**
  * Prompts are plain constants on purpose: the system prompt is cached by prefix, so any
  * per-request value (dates, names, ids) would defeat the cache. Per-request data goes in `input`.
@@ -20,7 +22,7 @@ export const systemFor = (taskBlock: string) => `${BASE_SYSTEM}\n\n${taskBlock}`
 export const PING_TASK = `Tarefa: teste de conexão. Responda com ok=true e uma frase curta em "message" confirmando que recebeu os dados.`
 
 /** Bump when a prompt or its output schema changes, so cached insights are regenerated. */
-export const PROMPT_VERSION = 7
+export const PROMPT_VERSION = 8
 
 export const WEEK_TASK = `Tarefa: analisar a semana de treino e dieta da pessoa e dizer o que melhorar e o que fazer na próxima semana. Não é um relatório formal: é uma análise sob medida e acionável.
 
@@ -59,27 +61,52 @@ Formato:
 - "summary": 2 a 3 frases com o panorama do plano.
 - "issues": de 0 a 5 problemas, cada um com "issue" (com número quando houver) e "why".
 - "swaps": como acima.
-- "tips": de 0 a 4 dicas curtas e práticas.`
+- "tips": de 0 a 4 dicas curtas e práticas.
 
-export const WORKOUT_TASK = `Tarefa: montar um rascunho de divisão de treino semanal para a pessoa, usando apenas exercícios do catálogo recebido. A pessoa vai revisar antes de usar.
+${evidenceBlock(DIET_EVIDENCE)}`
 
-Entrada (JSON): "level" (beginner, intermediate ou advanced), "daysPerWeek", "minutesPerSession", "cardio", "objective", "focusMuscles", "injuredRegions" e "injuryNotes", "equipment", "catalog" (exercícios disponíveis: "n" é o id, mais nome, músculo principal e equipamento) e "currentBests" (maiores cargas atuais por exercício, em kg, pelo "n").
+export const WORKOUT_TASK = `Tarefa: montar um protocolo de treino como um personal montaria: fichas semanais e um ciclo de "protocolWeeks" semanas dividido em fases, usando apenas exercícios do catálogo recebido. A pessoa vai revisar antes de usar.
 
-Regras:
+Entrada (JSON): "level" (beginner, intermediate ou advanced), "daysPerWeek" (dias de musculação, sem contar o esporte), "minutesPerSession", "cardio", "objective", "sport" (null, ou "name", "sessionsPerWeek" e "timing": same_day_apart = no mesmo dia com horas de intervalo, same_day_close = um logo após o outro, other_days = em dias diferentes), "trainingFocus" (muscle, performance ou both), "protocolWeeks", "phaseCount", "previousProtocols" (quantos já fez), "focusMuscles", "injuredRegions" e "injuryNotes", "equipment", "catalog" (exercícios disponíveis: "n" é o id, mais nome, músculo principal e equipamento) e "currentBests" (maiores cargas atuais por exercício, em kg, pelo "n").
+
+Fichas:
 - Use somente exercícios do "catalog" e referencie-os pelo número "n". Nunca invente exercícios nem números. O catálogo já exclui equipamentos que a pessoa não tem e regiões lesionadas; respeite também "injuryNotes".
-- Monte exatamente "daysPerWeek" dias de treino (ou menos, se fizer sentido), agrupados em fichas ("templates"). Escolha a divisão pelo nível e pelos dias: 2 a 3 dias costuma ser corpo inteiro ou superior/inferior; 4 dias, superior/inferior ou ABCD; 5 a 6 dias, push/pull/legs ou similar.
-- Toda ficha tem dia fixo: "weekdays" nunca fica vazio, um dia não aparece em duas fichas e a soma dos dias de todas as fichas é "daysPerWeek". Faça no máximo "daysPerWeek" fichas. Se usar variações do mesmo treino (ex.: "Push A" e "Push B"), cada variação ganha os próprios dias, em vez de a ficha A ocupar dois dias.
-- "weekdays" usa 0 para domingo até 6 para sábado. Distribua com dias de descanso entre treinos do mesmo grupo e não repita um dia em duas fichas.
-- Quantidade de exercícios por ficha proporcional à duração: em média 1 exercício a cada 8 a 10 minutos de "minutesPerSession". Priorize exercícios compostos primeiro e dê um pouco mais de volume aos "focusMuscles".
+- Monte poucas fichas e repita em rodízio: a pessoa treina "daysPerWeek" vezes por semana seguindo a sequência (A, B, C, A, B...). Nunca crie uma ficha diferente para cada dia quando forem 5 ou 6 dias.
+- Quantas fichas: 2 dias, AB; 3 dias, ABC ou corpo inteiro em AB; 4 dias, AB repetido ou ABCD; 5 ou 6 dias, ABC ou ABCD. No máximo 4. Não entregue fichas duplicadas ou quase iguais ("A1" e "A2"): a variação vem das fases e da troca de acessórios no próximo protocolo.
+- Nomeie pelo papel (ex.: "A · Peito, ombro e tríceps", "B · Costas, bíceps e pegada", "C · Pernas e core"). Evite o mesmo grupo pesado em fichas seguidas.
+- Os primeiros exercícios da ficha são os principais (compostos pesados) e "mains" diz quantos são: 1 ou 2, ou 0 em ficha leve. Nunca coloque agachamento pesado e levantamento terra pesado como principais da mesma ficha.
+- Quantidade: cerca de 1 exercício a cada 10 a 12 minutos, de 5 a 8 por ficha; no máximo 7 se houver "sport".
+- Conte o volume pela semana, não pela ficha: séries da ficha × ("daysPerWeek" ÷ número de fichas). Mire cerca de 10 a 20 séries semanais por grupo grande, contando o trabalho indireto. Com ABC em 6 dias cada ficha roda 2 vezes, então ela leva metade do volume da semana. Com "sport" frequente, fique na parte de baixo da faixa.
+- Dê um pouco mais de volume aos "focusMuscles". Se a lista estiver vazia, mantenha equilíbrio.
 - Iniciantes: menos volume, exercícios mais simples (máquinas, halteres), 2 a 3 séries. Intermediários e avançados: 3 a 4 séries nos principais.
-- "sets" de 1 a 10, "repMin" e "repMax" coerentes com o objetivo (força 4 a 8, hipertrofia 6 a 12 ou 8 a 15), "restSeconds" de 45 a 180 (mais nos compostos pesados).
-- "notes" (ou null): no máximo uma dica curta, como carga inicial sugerida a partir de "currentBests" (use cerca de 70 a 80% do e1rm para a faixa de repetições) ou foco técnico. Não prescreva carga se não houver dado.
-- Se "cardio" for "some" ou "lots", você pode mencionar cardio em "rationale", mas não coloque cardio nas fichas.
+- "sets" de 1 a 10, "restSeconds" de 45 a 180 (mais nos principais). As fichas trazem os valores da primeira fase.
+- "weekdays": lista vazia; o sistema distribui os dias.
+- "notes" (ou null): no máximo uma dica curta, como carga inicial a partir de "currentBests" (cerca de 70 a 80% do e1rm para a faixa de repetições), técnica ou para que serve no esporte. Não prescreva carga se não houver dado.
+
+Esporte ("sport" diferente de null):
+- A musculação serve ao esporte e não pode roubar a recuperação dele: nada de séries até a falha nos principais.
+- Respeite "daysPerWeek", mesmo alto. Com 5 ou 6 dias de musculação e esporte frequente, controle o volume em vez dos dias: 5 a 6 exercícios e no máximo 18 séries por ficha.
+- "timing" same_day_close: corte mais o volume das fichas e evite pegada pesada. same_day_apart e other_days: volume normal para esporte.
+- jiu_jitsu e other_fight: priorize puxadas e remadas, pegada e antebraço, extensão de quadril (terra, elevação pélvica), adutores, core contra rotação (ex.: Pallof press, lenhador) e saúde do ombro (ex.: face pull). Inclua cada um desses pontos em pelo menos uma ficha.
+- running: posterior, glúteos, panturrilha, core e trabalho unilateral, com pouco volume de perna perto dos treinos longos. team_sport: força de perna, posterior, adutores e core.
+- "trainingFocus" both: força nos principais e volume de hipertrofia nos demais. performance: menos isoladores. muscle: mais volume.
+
+Fases ("protocol"):
+- "phases" tem exatamente "phaseCount" fases, em ordem, cada uma com 4 semanas. A 4ª semana de cada fase já é mais leve: o sistema corta as séries sozinho, então não crie fase de descanso.
+- A 1ª fase é a base: as fichas como estão. Repita nela os valores dos principais e use 0 nos deltas.
+- As seguintes mudam o estímulo em sequência lógica (ex.: base, força, potência e resistência para quem luta; base, volume, força para hipertrofia).
+- "mains" da fase: séries, repetições e descanso dos exercícios principais (ex.: força 4 a 5 séries de 3 a 5, descanso 180).
+- "others" da fase: quanto muda nos demais em relação à ficha: "setsDelta" (-2 a 1), "repsDelta" (-4 a 6) e "restDelta" em segundos (-60 a 60).
+- "focus": 1 ou 2 frases dizendo o objetivo da fase e quantas repetições deixar sobrando.
+- Com "previousProtocols" maior que 0, varie os exercícios principais e suba a exigência.
 
 Formato:
-- "rationale": 2 a 3 frases explicando a divisão escolhida e por quê.
-- "split": nome curto da divisão (ex.: "ABC", "Superior/Inferior", "Corpo inteiro").
-- "templates": lista de fichas com "name" (ex.: "A · Peito e tríceps"), "weekdays" e "exercises" (n, sets, repMin, repMax, restSeconds, notes).`
+- "rationale": 2 a 4 frases explicando a divisão e o ciclo. Se a soma de musculação e esporte deixar pouca recuperação, diga isso com franqueza e indique onde cortar quando a pessoa estiver cansada. Diga como é o rodízio na semana. Se "cardio" for "some" ou "lots", pode mencionar cardio aqui, mas não nas fichas.
+- "split": nome curto da divisão (ex.: "Superior/Inferior/Corpo inteiro").
+- "templates": lista de fichas com "name", "weekdays", "mains" e "exercises" (n, sets, repMin, repMax, restSeconds, notes).
+- "protocol": "name" (ex.: "Força para jiu-jitsu · 12 semanas") e "phases" (name, focus, mains, others).
+
+${evidenceBlock(TRAINING_EVIDENCE)}`
 
 /** Fixed nutrition guidelines appended to the diet-draft prompts. Kept short so the cached prefix stays cheap. */
 export const DIET_GUIDELINES = `Diretrizes de nutrição (aplique ao montar):
@@ -87,7 +114,9 @@ export const DIET_GUIDELINES = `Diretrizes de nutrição (aplique ao montar):
 - Priorize proteínas magras (frango, peixe, patinho, clara, iogurte/queijo magro, leguminosas) e carboidratos complexos (arroz, batata, aveia, pão integral, feijão).
 - Inclua vegetais ou salada no almoço e no jantar, e fruta em pelo menos uma refeição.
 - Limite ultraprocessados, frituras, doces e embutidos.
-- Para perda de peso, mantenha a proteína alta e controle carboidrato e gordura; para ganho, aumente carboidrato em torno do treino. Não invente valores: use o "target".`
+- Para perda de peso, mantenha a proteína alta e controle carboidrato e gordura; para ganho, aumente carboidrato em torno do treino. Não invente valores: use o "target".
+
+${evidenceBlock(DIET_EVIDENCE)}`
 
 export const DIET_DRAFT_TASK = `Tarefa: montar um rascunho de plano de dieta para um dia, usando apenas alimentos da lista de candidatos. A pessoa vai revisar antes de usar.
 
@@ -152,12 +181,16 @@ Formato:
 
 export const WORKOUT_CHAT_TASK = `Tarefa: conversar com a pessoa sobre o treino atual dela. Ela pode tirar dúvidas, questionar escolhas ou pedir ajustes. Quando fizer sentido mudar o treino, você propõe a mudança e a pessoa decide se aplica.
 
-Entrada (JSON): o perfil de treino ("level", "daysPerWeek", "minutesPerSession", "cardio", "objective", "focusMuscles", "injuredRegions", "injuryNotes", "equipment"), "catalog" (exercícios disponíveis, cada um com um número "n"), "currentBests" (melhores marcas por "n"), "workout" (as fichas atuais, cada uma com número "t", "name", "weekdays" de 0 = domingo a 6 = sábado e "exercises") e "conversation" (as mensagens até agora; responda à última mensagem da pessoa).
+Entrada (JSON): o perfil de treino ("level", "daysPerWeek", "minutesPerSession", "cardio", "objective", "sport", "trainingFocus", "focusMuscles", "injuredRegions", "injuryNotes", "equipment"), "protocol" (o ciclo em andamento, com semana atual e fases, ou null), "catalog" (exercícios disponíveis, cada um com um número "n"), "currentBests" (melhores marcas por "n"), "workout" (as fichas atuais, cada uma com número "t", "name", "weekdays" de 0 = domingo a 6 = sábado e "exercises") e "conversation" (as mensagens até agora; responda à última mensagem da pessoa).
 
 Como responder:
 - "reply": a resposta em texto, curta e direta (até uns 6 parágrafos curtos), citando exercícios pelo nome, nunca pelo número. Explique o porquê das escolhas do treino quando perguntarem. Se a pessoa estiver certa, concorde; se a ideia dela não for boa, diga com respeito e explique.
 - "proposal": null quando não há mudança a fazer (dúvida, explicação, ou a pessoa ainda não decidiu). Só proponha mudança quando a pessoa pedir ou quando a crítica dela justificar um ajuste. Não aplique nada sozinho: a proposta é uma sugestão que a pessoa vai revisar.
 - Se a pessoa pedir algo fora do escopo (dor, lesão, doença, dieta detalhada, suplementos), não proponha mudança e recomende um profissional quando for o caso.
+
+Protocolo:
+- Com "protocol" ativo, as fichas guardam os valores da 1ª fase e o sistema ajusta séries e repetições a cada fase. Ao propor mudança, mantenha os valores de base e os exercícios principais no começo da ficha.
+- Se houver "sport", leve em conta o cansaço que ele gera.
 
 Proposta ("proposal"):
 - "summary": uma frase dizendo o que muda.
@@ -165,4 +198,6 @@ Proposta ("proposal"):
 - "removeTemplates": números "t" das fichas a remover (lista vazia se nenhuma).
 - Use somente exercícios do "catalog", pelo número "n". Nunca invente exercícios nem números.
 - Toda ficha tem dia fixo: "weekdays" nunca fica vazio e um dia não aparece em duas fichas, contando as fichas que você não alterou. O total de dias de treino da semana deve ser "daysPerWeek".
-- "sets" de 1 a 10, "repMin" e "repMax" coerentes com o objetivo, "restSeconds" de 45 a 180. "notes" com no máximo uma dica curta, ou null.`
+- "sets" de 1 a 10, "repMin" e "repMax" coerentes com o objetivo, "restSeconds" de 45 a 180. "notes" com no máximo uma dica curta, ou null.
+
+${evidenceBlock(TRAINING_EVIDENCE)}`

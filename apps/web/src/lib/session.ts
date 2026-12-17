@@ -1,7 +1,7 @@
 import { db, type ActiveExercise, type ActiveSession, type ActiveSet } from './db'
 import { cancelRestAlert, prepareRestAlert, scheduleRestAlert } from './restAlert'
-import { flushOutbox, refreshCache } from './sync'
-import { applySwaps, detectRecords, mergeBest, type Best, type RecordKind, type SetType, type Template } from './workout'
+import { countsForProtocol, flushOutbox, refreshCache } from './sync'
+import { applySwaps, detectRecords, itemsForToday, mergeBest, type Best, type RecordKind, type SetType, type Template } from './workout'
 
 const DEFAULT_REST = 90
 
@@ -14,25 +14,30 @@ const newSet = (setType: SetType = 'normal'): ActiveSet => ({
   records: [],
 })
 
-async function prefill(exerciseId: string, count: number): Promise<ActiveSet[]> {
+// `range` keeps prefilled reps inside today's target when a protocol phase changes it.
+async function prefill(exerciseId: string, count: number, range?: { repMin: number; repMax: number }): Promise<ActiveSet[]> {
   const last = await db.lastPerformance.get(exerciseId)
   return Array.from({ length: count }, (_, index) => {
     const previous = last?.sets[index]
-    return { ...newSet(previous?.setType), weightKg: previous?.weightKg ?? null, reps: previous?.reps ?? null }
+    let reps = previous?.reps ?? null
+    if (range && reps !== null) reps = Math.min(range.repMax, Math.max(range.repMin, reps))
+    return { ...newSet(previous?.setType), weightKg: previous?.weightKg ?? null, reps }
   })
 }
 
 export async function startSession(template: Template) {
   void prepareRestAlert()
+  const [templates, protocol] = await Promise.all([db.templates.toArray(), db.protocol.toCollection().first()])
+  const inProtocol = !!protocol && template.id in protocol.mains
   const exercises: ActiveExercise[] = await Promise.all(
-    template.items.map(async (item, templateItem) => ({
+    itemsForToday(template, templates, protocol).map(async (item, templateItem) => ({
       exerciseId: item.exerciseId,
       templateItem,
       templateExerciseId: item.exerciseId,
       restSeconds: item.restSeconds,
       repMin: item.repMin,
       repMax: item.repMax,
-      sets: await prefill(item.exerciseId, item.targetSets),
+      sets: await prefill(item.exerciseId, item.targetSets, inProtocol ? item : undefined),
     })),
   )
 
@@ -308,7 +313,10 @@ export async function finishSession() {
 
   const swapped = await templateSwaps(session)
 
-  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance, db.templates, db.recentSessions], async () => {
+  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance, db.templates, db.recentSessions, db.protocol], async () => {
+    await db.protocol.toCollection().modify((p) => {
+      if (countsForProtocol(p, payload)) p.sessionsDone++
+    })
     await db.recentSessions.put({ id: payload.id, templateId: payload.templateId, startedAt: payload.startedAt })
     await db.outbox.put({ id: session.sessionId, payload, templateSwaps: swapped, createdAt: Date.now() })
     if (swapped) {

@@ -4,7 +4,7 @@ import { PreviewThumb } from '../components/ExercisePreview'
 import { Icon } from '../components/Icon'
 import { db } from '../lib/db'
 import { startSession } from '../lib/session'
-import { weekdayLabels } from '../lib/workout'
+import { itemsForToday, protocolStatus, weekdayLabels } from '../lib/workout'
 
 // Read-only look at a ficha. Nothing is created until the user taps "Começar".
 export function TemplatePreviewPage() {
@@ -13,11 +13,14 @@ export function TemplatePreviewPage() {
   const template = useLiveQuery(() => db.templates.get(id ?? '').then((t) => t ?? null), [id])
   const exercises = useLiveQuery(() => db.exercises.toArray(), [], [])
   const active = useLiveQuery(() => db.active.get('active'), [])
+  const templates = useLiveQuery(() => db.templates.toArray(), [], [])
+  const protocol = useLiveQuery(() => db.protocol.toCollection().first(), [])
 
   if (template === undefined) return null
   if (template === null) return <Navigate to="/treinos" replace />
 
   const byId = new Map(exercises.map((e) => [e.id, e]))
+  const status = protocol && template.id in protocol.mains ? protocolStatus(protocol, templates) : null
 
   async function start() {
     if (!template) return
@@ -41,8 +44,15 @@ export function TemplatePreviewPage() {
         <Link to={`/treinos/${template.id}`} className="text-sm text-zinc-400">Editar</Link>
       </header>
 
+      {status && !status.finished && (
+        <p className="rounded-xl bg-lime-400/10 px-4 py-3 text-sm text-lime-300">
+          <b>Semana {status.week} · {status.phase.name}.</b>{' '}
+          {status.deload ? 'Semana leve: metade das séries e cerca de 10% menos carga.' : status.phase.focus}
+        </p>
+      )}
+
       <ul className="grid gap-3">
-        {template.items.map((item, index) => {
+        {itemsForToday(template, templates, protocol).map((item, index) => {
           const exercise = byId.get(item.exerciseId)
           return (
             <li key={`${item.exerciseId}-${index}`} className="card flex items-center gap-3 p-3">

@@ -5,6 +5,7 @@ import { createDb } from '../db/client'
 import { templateExercises, workoutTemplates } from '../db/schema'
 import type { AppEnv } from '../env'
 import { allExercisesVisible } from '../lib/access'
+import { activeProtocol, endProtocol } from '../lib/protocol'
 import { createTemplate, saveItems, templateSchema } from '../lib/templates'
 import { requireAuth } from '../middleware/auth'
 
@@ -38,7 +39,13 @@ export const templateRoutes = new Hono<AppEnv>()
   .use(requireAuth)
   .get('/', async (c) => {
     const db = createDb(c.env.DATABASE_URL)
-    return c.json({ templates: await loadTemplates(db, c.get('userId')) })
+    const [templates, protocol] = await Promise.all([loadTemplates(db, c.get('userId')), activeProtocol(db, c.get('userId'))])
+    return c.json({ templates, protocol })
+  })
+  // Stops the running protocol. Templates stay, with their base sets and reps.
+  .post('/protocol/end', async (c) => {
+    await endProtocol(createDb(c.env.DATABASE_URL), c.get('userId'))
+    return c.json({ ok: true })
   })
   .post('/', zValidator('json', templateSchema), async (c) => {
     const { items } = c.req.valid('json')

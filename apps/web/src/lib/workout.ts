@@ -45,25 +45,87 @@ export function applySwaps<T extends { exerciseId: string }>(items: T[], swaps: 
   return next
 }
 
+export type ProtocolPhase = {
+  name: string
+  focus: string
+  mains: { sets: number; repMin: number; repMax: number; restSeconds: number } | null
+  others: { setsDelta: number; repsDelta: number; restDelta: number }
+}
+
+// Training cycle in progress. Templates hold the first phase; later phases are applied on top when a workout starts.
+export type Protocol = {
+  id: string
+  name: string
+  weeks: number
+  sessionsPerWeek: number
+  phases: ProtocolPhase[]
+  // Template id -> how many of its first exercises are main lifts.
+  mains: Record<string, number>
+  startedAt: string
+  sessionsDone: number
+}
+
+export const BLOCK_WEEKS = 4
+
+// Where the cycle is. A "week" is `sessionsPerWeek` finished workouts, however many days they take.
+export function protocolStatus(protocol: Protocol, templates: Pick<Template, 'id'>[]) {
+  if (!templates.some((t) => t.id in protocol.mains)) return null
+  const week = Math.floor(protocol.sessionsDone / protocol.sessionsPerWeek) + 1
+  if (week > protocol.weeks) return { finished: true as const }
+  return {
+    finished: false as const,
+    week,
+    // Last week of each block: half the sets and a lighter load.
+    deload: week % BLOCK_WEEKS === 0,
+    phase: protocol.phases[Math.min(Math.floor((week - 1) / BLOCK_WEEKS), protocol.phases.length - 1)],
+  }
+}
+
+const between = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+// The template as it should be trained today. Same items in the same order, so indexes still match the template.
+export function itemsForToday(template: Template, templates: Pick<Template, 'id'>[], protocol: Protocol | undefined): TemplateItem[] {
+  const status = protocol && template.id in protocol.mains ? protocolStatus(protocol, templates) : null
+  if (!protocol || !status || status.finished) return template.items
+  const { mains, others } = status.phase
+  return template.items.map((item, index) => {
+    const adjusted =
+      index < protocol.mains[template.id]
+        ? { ...item, ...(mains && { targetSets: mains.sets, repMin: mains.repMin, repMax: mains.repMax, restSeconds: mains.restSeconds }) }
+        : {
+            ...item,
+            targetSets: between(item.targetSets + others.setsDelta, Math.min(2, item.targetSets), 10),
+            repMin: Math.max(Math.min(5, item.repMin), item.repMin + others.repsDelta),
+            repMax: Math.max(Math.min(8, item.repMax), item.repMax + others.repsDelta),
+            restSeconds: between(item.restSeconds + others.restDelta, Math.min(30, item.restSeconds), 600),
+          }
+    return status.deload ? { ...adjusted, targetSets: Math.ceil(adjusted.targetSets / 2) } : adjusted
+  })
+}
+
 export type RecentSession = { id: string; templateId: string | null; startedAt: string }
 
 // Monday-first position of a weekday (0 = Sunday), so a sequence follows the training week.
 export const weekRank = (weekday: number) => (weekday + 6) % 7
 
 // Next template in the weekly sequence after the last one done, however many days were skipped in between.
-// `recent` is newest first. Weekdays only set the order; without history the next one on the calendar is suggested.
-export function nextTemplate(templates: Template[], recent: RecentSession[], today = new Date().getDay()) {
+// `recent` is newest first. Weekdays only set the order; without history the next one on the calendar is
+// suggested, or the first of the sequence when a protocol is running.
+export function nextTemplate(templates: Template[], recent: RecentSession[], protocol?: Protocol, today = new Date().getDay()) {
   const byName = [...templates].sort((a, b) => a.name.localeCompare(b.name))
   const scheduled = byName
     .flatMap((template) => template.weekdays.map((day) => ({ template, rank: weekRank(day) })))
     .sort((a, b) => a.rank - b.rank)
-  const slots = scheduled.length ? scheduled : byName.map((template) => ({ template, rank: 0 }))
+  // A protocol rotates its own templates (A, B, C, A, B…) even when the week doesn't divide evenly.
+  const rotation = protocol ? scheduled.filter((s, i) => s.template.id in protocol.mains && scheduled.findIndex((o) => o.template === s.template) === i) : []
+  const slots = rotation.length ? rotation : scheduled.length ? scheduled : byName.map((template) => ({ template, rank: 0 }))
   if (!slots.length) return null
 
   const idAt = (index: number) => slots[((index % slots.length) + slots.length) % slots.length].template.id
   // Sessions outside the sequence (loose workouts, deleted templates) don't move it.
   const done = recent.filter((s) => slots.some((slot) => slot.template.id === s.templateId))
   const last = done[0]
+  if (!last && rotation.length) return { template: slots[0].template, last: null }
   if (!last) return { template: (slots.find((s) => s.rank >= weekRank(today)) ?? slots[0]).template, last: null }
 
   // A template can appear on several days: pick the slot whose preceding ones best match what was done before it.

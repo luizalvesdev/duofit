@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { boolean, check, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import type { ProtocolPhase } from '../lib/protocol'
 
 export const sexEnum = pgEnum('sex', ['male', 'female'])
 export const objectiveEnum = pgEnum('objective', ['lose', 'maintain', 'gain'])
@@ -90,6 +91,20 @@ export const templateExercises = pgTable('template_exercises', {
   restSeconds: smallint().notNull(),
   notes: text(),
 }, (t) => [index().on(t.templateId), check('rep_range', sql`${t.repMin} <= ${t.repMax}`)])
+
+// A training cycle started from an AI draft. `mains` maps each template id to how many of its first exercises are main lifts.
+export const trainingProtocols = pgTable('training_protocols', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid().notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text().notNull(),
+  weeks: smallint().notNull(),
+  // Workouts that make one protocol week. Higher than the number of templates when they rotate (ABC, 6 days).
+  sessionsPerWeek: smallint().notNull(),
+  phases: jsonb().$type<ProtocolPhase[]>().notNull(),
+  mains: jsonb().$type<Record<string, number>>().notNull(),
+  startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp({ withTimezone: true }),
+}, (t) => [uniqueIndex('training_protocols_one_active').on(t.userId).where(sql`${t.endedAt} is null`)])
 
 export const workoutSessions = pgTable('workout_sessions', {
   id: uuid().primaryKey(),
