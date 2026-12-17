@@ -7,6 +7,8 @@ const muscles = [
 
 const equipment = ['barbell', 'dumbbell', 'machine', 'smith', 'cable', 'ez_bar', 'bodyweight', 'other'] as const
 
+const periods = ['morning', 'afternoon', 'evening', 'varies'] as const
+
 /**
  * Questionnaire stored in `ai_profiles.answers`. Sex, birth date, height, activity and objective
  * already live in `profiles` / `goals`, so they are not asked again.
@@ -24,6 +26,8 @@ export const answersSchema = z
     sport: z.enum(['none', 'jiu_jitsu', 'other_fight', 'running', 'team_sport', 'other']),
     sportFrequency: z.enum(['1-2', '3-4', '5+']),
     sportTiming: z.enum(['same_day_apart', 'same_day_close', 'other_days']),
+    sportPeriod: z.enum(periods),
+    liftingPeriod: z.enum(periods),
     trainingFocus: z.enum(['muscle', 'performance', 'both']),
     protocolWeeks: z.union([z.literal(8), z.literal(12), z.literal(16)]),
     mealsPerDay: z.number().int().min(2).max(8),

@@ -6,6 +6,7 @@ import { activeMeals } from '../../routes/diet'
 import { searchable } from '../search'
 import { currentGoal } from '../stats'
 import { ageFrom, suggestTargets } from '../targets'
+import { playsSport } from './questionnaire'
 import { AiError } from './errors'
 import { clampTargets } from './guard'
 import type { Answers } from './questionnaire'
@@ -60,7 +61,7 @@ const GROUPS: { key: RegExp; category?: string; name?: RegExp }[] = [
   { key: /\bovo\b|\bovos\b|clara de ovo|gema/, category: 'Ovos e derivados' },
   { key: /\bleite\b|lactose|laticinio/, category: 'Leite e derivados', name: DAIRY_NAME },
   { key: /porco|suin|bacon|pernil|toucinho|panceta|presunto|lombo canadense|tender/, name: /suin|porco|pernil|bacon|toucinho|panceta|presunto|tender/ },
-  { key: /frango|galinha|\bave\b/, name: /frango|galinha/ },
+  { key: /frango|galinha|\bave\b/, name: /^(?!ovo).*(frango|galinha)/ },
   { key: /\bcarne|\bboi\b|bovin|\bvaca\b/, category: 'Carnes e derivados' },
   { key: /amendoim/, name: /amendoim/ },
   { key: /soja|tofu/, name: /soja|tofu/ },
@@ -72,12 +73,21 @@ type BanRule = { category?: string; name?: RegExp; token?: string; except?: RegE
 
 const EXCEPT = / exceto | excet | menos | so | somente /
 
+// "só como frango, ovo, carnes" inside a list of things to avoid: from there on it lists what the person DOES eat.
+const ONLY_EATS = /(^|[^a-z])(so|apenas|somente) (como|gosto|consumo|aceito)([^a-z]|$).*/s
+
 /** Parses a free-text field ("porco, frango exceto peito de frango") into ban rules, one per listed item. */
-function parseBans(text: string): BanRule[] {
-  const s = searchable(text)
-  if (!s) return []
+export function parseBans(text: string): BanRule[] {
+  // Split before `searchable`, which drops the punctuation that separates the items.
+  const plain = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  const clauses = plain
+    .replace(ONLY_EATS, '')
+    .replace(/[,;]\s*(?=(exceto|excet|menos)\b)/g, ' ')
+    .split(/[,;.\n/]|\se\s/)
+    .map(searchable)
+    .filter(Boolean)
   const rules: BanRule[] = []
-  for (const clause of s.split(/,|;| e /).map((c) => c.trim()).filter(Boolean)) {
+  for (const clause of clauses) {
     const [banPart, exceptPart] = clause.split(EXCEPT)
     const banWords = new Set(banPart.split(' '))
     // Drop words shared with the ban ("frango" in "peito de frango") so the exception stays specific (just "peito").
@@ -139,18 +149,31 @@ export async function targetFor(db: Db, userId: string, profile: Profile) {
   })
   const clamped = clampTargets({ sex: profile.sex, weightKg, tdee: suggested.tdee, kcal: goal.kcal, proteinG: goal.proteinG, fatG: goal.fatG })
   const target: Macros = { kcal: clamped.kcal, proteinG: clamped.proteinG, carbsG: clamped.carbsG, fatG: clamped.fatG }
-  return { target, objective: goal.objective }
+  return { target, objective: goal.objective, weightKg }
+}
+
+const FIGHT_MIN_CARBS_PER_KG = 3
+
+/** Things about the target itself the person should know. The target is theirs, so it is never changed here. */
+export function fuelNotes(answers: Answers, target: Macros, weightKg: number): string[] {
+  const fights = answers.sport === 'jiu_jitsu' || answers.sport === 'other_fight'
+  const often = answers.sportFrequency === '3-4' || answers.sportFrequency === '5+'
+  const perKg = target.carbsG / weightKg
+  if (!fights || !often || perKg >= FIGHT_MIN_CARBS_PER_KG) return []
+  return [
+    `Sua meta tem ${perKg.toFixed(1).replace('.', ',')} g de carboidrato por kg. Para quem luta com frequência, a referência é pelo menos 3 g por kg. Se faltar energia nos treinos, reveja a meta no Perfil.`,
+  ]
 }
 
 export async function dietDraftContext(db: Db, userId: string, answers: Answers, profile: Profile) {
   const [computed, mealList] = await Promise.all([targetFor(db, userId, profile), activeMeals(db, userId)])
   if (!computed) throw new AiError('ai_profile_required', 422, 'Set a goal and log your weight first')
-  const { target, objective } = computed
+  const { target, objective, weightKg } = computed
 
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10)
   const [all, used] = await Promise.all([
     db
-      .select({ id: foods.id, name: foods.name, searchName: foods.searchName, category: foods.category, ownerId: foods.ownerId, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat })
+      .select({ id: foods.id, name: foods.name, searchName: foods.searchName, category: foods.category, ownerId: foods.ownerId, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat, fiber: foods.fiber })
       .from(foods)
       .where(or(isNull(foods.ownerId), eq(foods.ownerId, userId))),
     db
@@ -187,6 +210,12 @@ export async function dietDraftContext(db: Db, userId: string, answers: Answers,
   const input = {
     target,
     objective,
+    // What the plan has to fuel, and when, so carbs land around the workouts.
+    training: {
+      lifting: { daysPerWeek: answers.daysPerWeek ?? null, period: answers.liftingPeriod ?? null },
+      sport: playsSport(answers) ? { name: answers.sport, sessionsPerWeek: answers.sportFrequency ?? null, period: answers.sportPeriod ?? null } : null,
+      carbsPerKg: round1(target.carbsG / weightKg),
+    },
     meals: mealList.map((m) => m.name),
     mealsPerDay: answers.mealsPerDay ?? null,
     restrictions: answers.dietRestrictions ?? [],
@@ -195,10 +224,10 @@ export async function dietDraftContext(db: Db, userId: string, answers: Answers,
     preferences: answers.foodPreferences ?? '',
     supplements: answers.supplements ?? '',
     budget: answers.budget ?? null,
-    candidates: candidates.map((f, i) => ({ n: i + 1, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat })),
+    candidates: candidates.map((f, i) => ({ n: i + 1, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, fiber: f.fiber as number | undefined })),
   }
 
-  return { input, byN, target, mealNames: mealList.map((m) => m.name), enough: candidates.length >= 20 }
+  return { input, byN, target, notes: fuelNotes(answers, target, weightKg), mealNames: mealList.map((m) => m.name), enough: candidates.length >= 20 }
 }
 
 export const dietDraftModelSchema = z.object({
@@ -316,7 +345,7 @@ export function buildDietDraft(ctx: Awaited<ReturnType<typeof dietDraftContext>>
 
   const t = total()
   const totals: Macros = { kcal: Math.round(t.kcal), proteinG: round1(t.proteinG), carbsG: round1(t.carbsG), fatG: round1(t.fatG) }
-  const warnings = macroWarnings(totals, ctx.target)
+  const warnings = [...macroWarnings(totals, ctx.target), ...ctx.notes]
 
   return {
     rationale: model.rationale,

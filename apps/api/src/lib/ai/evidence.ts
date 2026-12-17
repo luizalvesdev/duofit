@@ -79,6 +79,51 @@ export const DIET_EVIDENCE: Evidence[] = [
     url: 'https://pubmed.ncbi.nlm.nih.gov/21558571/',
   },
   {
+    finding: 'Para atletas em déficit moderado (cerca de 500 kcal por dia), a sugestão é de 1,8 a 2,7 g de proteína por kg. A faixa exata ainda é discutida.',
+    source: 'Revisão sobre proteína e perda de peso em atletas, 2014',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/25014731/',
+  },
+  {
+    finding: 'O total de proteína do dia importa mais que o horário em relação ao treino. Não é preciso comer logo depois de treinar.',
+    source: 'Schoenfeld, Aragon e Krieger, 2013 (meta-análise)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/24299050/',
+  },
+  {
+    finding: 'Para ganhar massa, excedente maior aumentou principalmente a gordura, e não a força ou o músculo. Prefira excedente pequeno. Estudo pequeno, com 21 pessoas treinadas.',
+    source: 'Helms et al., 2023 (ensaio)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/37914977/',
+  },
+  {
+    finding: 'Em musculação com até 10 séries por grupo e a pessoa alimentada, comer mais carboidrato dificilmente melhora o treino. Ajuda mais em treino longo, em jejum ou com dois treinos no dia.',
+    source: 'Henselmans et al., 2022 (revisão sistemática)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/35215506/',
+  },
+  {
+    finding: 'Em esportes de combate, não ficar abaixo de 3 a 4 g/kg de carboidrato, 1,2 a 2,0 g/kg de proteína e 0,5 a 1,0 g/kg de gordura por dia.',
+    source: 'Posicionamento da ISSN para esportes de combate, 2025',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/40059405/',
+  },
+  {
+    finding: 'Comer por muito tempo bem menos do que o treino exige prejudica hormônios, ossos e desempenho, e pouco carboidrato acelera o problema. Cansaço persistente e queda de rendimento pedem profissional.',
+    source: 'Consenso do COI sobre deficiência de energia no esporte (REDs), 2023',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/37752011/',
+  },
+  {
+    finding: 'Os maiores benefícios à saúde apareceram com 25 a 29 g de fibra por dia.',
+    source: 'Reynolds et al., Lancet, 2019 (meta-análises)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/30638909/',
+  },
+  {
+    finding: 'Com ultraprocessados à vontade, as pessoas comeram cerca de 500 kcal a mais por dia. Estudo controlado de 4 semanas, com 20 adultos.',
+    source: 'Hall et al., 2019 (ensaio)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/31105044/',
+  },
+  {
+    finding: 'Entre pouco carboidrato e pouca gordura, a diferença média de perda de peso é pequena, perto de 1 kg em um ano ou mais. Vale mais a dieta que a pessoa consegue manter.',
+    source: 'Tobias et al., 2015 (meta-análise)',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/26527511/',
+  },
+  {
     finding: 'Para quem já usa creatina: é segura em pessoas saudáveis e pode melhorar desempenho e adaptação ao treino. Não substitui sono nem comida.',
     source: 'Kreider et al., ISSN, 2017',
     url: 'https://pubmed.ncbi.nlm.nih.gov/28615996/',

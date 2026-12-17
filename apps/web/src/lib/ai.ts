@@ -30,6 +30,8 @@ export type Answers = Partial<{
   sport: 'none' | 'jiu_jitsu' | 'other_fight' | 'running' | 'team_sport' | 'other'
   sportFrequency: '1-2' | '3-4' | '5+'
   sportTiming: 'same_day_apart' | 'same_day_close' | 'other_days'
+  sportPeriod: 'morning' | 'afternoon' | 'evening' | 'varies'
+  liftingPeriod: 'morning' | 'afternoon' | 'evening' | 'varies'
   trainingFocus: 'muscle' | 'performance' | 'both'
   protocolWeeks: 8 | 12 | 16
   mealsPerDay: number

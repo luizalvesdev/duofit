@@ -15,6 +15,7 @@ const cardioLabels = { none: 'Não quero cardio', some: 'Um pouco', lots: 'Basta
 const sportLabels = { none: 'Não pratico', jiu_jitsu: 'Jiu-jitsu', other_fight: 'Outra luta', running: 'Corrida', team_sport: 'Futebol, vôlei, basquete', other: 'Outro' }
 const sportFrequencyLabels = { '1-2': '1 a 2 vezes', '3-4': '3 a 4 vezes', '5+': '5 ou mais' }
 const sportTimingLabels = { same_day_apart: 'No mesmo dia, com horas de intervalo', same_day_close: 'Um logo após o outro', other_days: 'Em dias diferentes' }
+const periodLabels = { morning: 'Manhã', afternoon: 'Tarde', evening: 'Noite', varies: 'Varia' }
 const focusLabels = { muscle: 'Ganhar massa', performance: 'Render no esporte', both: 'Os dois' }
 const protocolLabels = { '8': '8 semanas', '12': '12 semanas', '16': '16 semanas' }
 const restrictionLabels = { vegetarian: 'Vegetariano', vegan: 'Vegano', lactose_free: 'Sem lactose', gluten_free: 'Sem glúten' }
@@ -131,6 +132,9 @@ function Form({ initial }: { initial: Answers }) {
               </Select>
             </Field>
           </div>
+          <Group title="Musculação em qual período">
+            <Chips options={periodLabels} selected={a.liftingPeriod ? [a.liftingPeriod] : []} onToggle={(v) => set({ liftingPeriod: v })} />
+          </Group>
           <Group title="Equipamentos disponíveis">
             <Chips<Equipment> options={equipmentLabels} selected={a.equipment} onToggle={(v) => set({ equipment: toggle(a.equipment, v) })} />
           </Group>
@@ -156,6 +160,9 @@ function Form({ initial }: { initial: Answers }) {
                 {(a.daysPerWeek ?? 0) >= 5 && (a.sportFrequency === '3-4' || a.sportFrequency === '5+') && (
                   <p className="text-xs text-amber-300">É bastante treino somado. A IA mantém seus {a.daysPerWeek} dias de musculação, com fichas mais curtas.</p>
                 )}
+              </Group>
+              <Group title="Esporte em qual período">
+                <Chips options={periodLabels} selected={a.sportPeriod ? [a.sportPeriod] : []} onToggle={(v) => set({ sportPeriod: v })} />
               </Group>
               <Group title="Esporte e musculação caem">
                 <Chips options={sportTimingLabels} selected={a.sportTiming ? [a.sportTiming] : []} onToggle={(v) => set({ sportTiming: v })} />
@@ -190,7 +197,7 @@ function Form({ initial }: { initial: Answers }) {
             <Input value={a.allergies ?? ''} maxLength={300} onChange={(e) => set({ allergies: e.target.value })} placeholder="Ex.: amendoim, frutos do mar" />
           </Field>
           <Field label="Alimentos que você não come (opcional)">
-            <Input value={a.dislikedFoods ?? ''} maxLength={300} onChange={(e) => set({ dislikedFoods: e.target.value })} placeholder="Ex.: fígado, beterraba, abobrinha" />
+            <Input value={a.dislikedFoods ?? ''} maxLength={300} onChange={(e) => set({ dislikedFoods: e.target.value })} placeholder="Só o que evitar. Ex.: fígado, beterraba" />
           </Field>
           <Field label="Preferências de alimentos (opcional)">
             <Input value={a.foodPreferences ?? ''} maxLength={300} onChange={(e) => set({ foodPreferences: e.target.value })} placeholder="Ex.: prefiro frango e carnes, evito pernil" />

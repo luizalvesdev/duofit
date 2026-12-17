@@ -404,7 +404,7 @@ export const aiRoutes = new Hono<AppEnv>()
       if (terms.length) {
         const existing = new Set([...ctx.byN.values()].map((f) => f.id))
         const extra = await db
-          .select({ id: foods.id, name: foods.name, category: foods.category, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat })
+          .select({ id: foods.id, name: foods.name, category: foods.category, kcal: foods.kcal, protein: foods.protein, carbs: foods.carbs, fat: foods.fat, fiber: foods.fiber })
           .from(foods)
           .where(and(or(isNull(foods.ownerId), eq(foods.ownerId, targetUserId!)), or(...terms.map((t) => like(foods.searchName, `%${t}%`)))))
           .orderBy(sql`length(${foods.name})`)
@@ -415,7 +415,7 @@ export const aiRoutes = new Hono<AppEnv>()
           existing.add(f.id)
           n += 1
           ctx.byN.set(n, { ...f, searchName: searchable(f.name), ownerId: null })
-          ctx.input.candidates.push({ n, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat })
+          ctx.input.candidates.push({ n, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, fiber: f.fiber })
         }
       }
 
@@ -439,8 +439,8 @@ export const aiRoutes = new Hono<AppEnv>()
           })
           .returning({ id: foods.id })
         const n = ctx.input.candidates.length + 1
-        ctx.byN.set(n, { id: row.id, name: p.name, searchName: searchable(p.name), category: null, ownerId: targetUserId!, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat })
-        ctx.input.candidates.push({ n, name: p.name, category: null, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat })
+        ctx.byN.set(n, { id: row.id, name: p.name, searchName: searchable(p.name), category: null, ownerId: targetUserId!, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, fiber: 0 })
+        ctx.input.candidates.push({ n, name: p.name, category: null, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, fiber: undefined })
       }
 
       const result = await generateStructured({
@@ -463,7 +463,7 @@ export const aiRoutes = new Hono<AppEnv>()
       // Replace the meal, then recompute the plan's totals and macro warnings.
       plan.meals = plan.meals.map((m) => (m.name === body.mealName ? { ...m, items } : m))
       plan.totals = sumItems(plan.meals.flatMap((m) => m.items))
-      plan.warnings = macroWarnings(plan.totals, plan.target)
+      plan.warnings = [...macroWarnings(plan.totals, plan.target), ...ctx.notes]
 
       const [updated] = await db.update(aiInsights).set({ output }).where(eq(aiInsights.id, insight.id)).returning()
       return c.json({ insight: updated })

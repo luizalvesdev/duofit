@@ -17,6 +17,8 @@ export const objectiveLabels: Record<Objective, string> = {
 const objectiveAdjust: Record<Objective, number> = { lose: 0.8, maintain: 1, gain: 1.1 }
 const proteinPerKg: Record<Objective, number> = { lose: 2.0, maintain: 1.8, gain: 1.8 }
 const FAT_PER_KG = 0.8
+// A daily deficit around 500 kcal already stops lean mass gains on average (Murphy & Koehler, 2022).
+const MAX_DEFICIT = 500
 
 export function ageFrom(birthDate: string, today = new Date()) {
   const birth = new Date(`${birthDate}T00:00:00`)
@@ -41,7 +43,7 @@ type Input = {
 export function suggestTargets({ sex, age, heightCm, weightKg, activityLevel, objective }: Input) {
   const bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === 'male' ? 5 : -161)
   const tdee = bmr * activityLabels[activityLevel].factor
-  const kcal = Math.round((tdee * objectiveAdjust[objective]) / 10) * 10
+  const kcal = Math.round(Math.max(tdee * objectiveAdjust[objective], tdee - MAX_DEFICIT) / 10) * 10
 
   const proteinG = Math.round(weightKg * proteinPerKg[objective])
   const fatG = Math.round(weightKg * FAT_PER_KG)

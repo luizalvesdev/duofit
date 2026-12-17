@@ -22,7 +22,7 @@ export const systemFor = (taskBlock: string) => `${BASE_SYSTEM}\n\n${taskBlock}`
 export const PING_TASK = `Tarefa: teste de conexão. Responda com ok=true e uma frase curta em "message" confirmando que recebeu os dados.`
 
 /** Bump when a prompt or its output schema changes, so cached insights are regenerated. */
-export const PROMPT_VERSION = 8
+export const PROMPT_VERSION = 9
 
 export const WEEK_TASK = `Tarefa: analisar a semana de treino e dieta da pessoa e dizer o que melhorar e o que fazer na próxima semana. Não é um relatório formal: é uma análise sob medida e acionável.
 
@@ -112,7 +112,8 @@ ${evidenceBlock(TRAINING_EVIDENCE)}`
 export const DIET_GUIDELINES = `Diretrizes de nutrição (aplique ao montar):
 - Proteína: distribua ao longo do dia, com uma fonte em cada refeição principal (20 a 40 g por refeição). A meta de proteína vem no "target"; respeite-a.
 - Priorize proteínas magras (frango, peixe, patinho, clara, iogurte/queijo magro, leguminosas) e carboidratos complexos (arroz, batata, aveia, pão integral, feijão).
-- Inclua vegetais ou salada no almoço e no jantar, e fruta em pelo menos uma refeição.
+- Inclua vegetais ou salada no almoço e no jantar, e fruta em pelo menos uma refeição. Mire 25 g ou mais de fibra no dia, usando o campo "fiber" (por 100 g) quando vier.
+- Se vier "training", coloque mais carboidrato nas refeições antes e depois dos treinos. Com esporte de manhã e musculação à noite: carboidrato fácil de digerir e pouca gordura antes do treino da manhã, carboidrato com proteína depois, e reforço no almoço ou no lanche antes da musculação. Explique isso no "rationale".
 - Limite ultraprocessados, frituras, doces e embutidos.
 - Para perda de peso, mantenha a proteína alta e controle carboidrato e gordura; para ganho, aumente carboidrato em torno do treino. Não invente valores: use o "target".
 
@@ -120,7 +121,7 @@ ${evidenceBlock(DIET_EVIDENCE)}`
 
 export const DIET_DRAFT_TASK = `Tarefa: montar um rascunho de plano de dieta para um dia, usando apenas alimentos da lista de candidatos. A pessoa vai revisar antes de usar.
 
-Entrada (JSON): "target" (meta diária já calculada: kcal e gramas de proteína, carboidrato e gordura), "objective", "meals" (nomes das refeições que a pessoa já tem, em ordem), "mealsPerDay", "restrictions", "allergies", "dislikedFoods", "preferences" (texto livre: alimentos que a pessoa prefere e os que pede para evitar), "supplements" (suplementos que a pessoa usa, ex.: whey), "budget" e "candidates" (alimentos disponíveis: "n" é o id, mais nome, categoria e valores por 100 g).
+Entrada (JSON): "target" (meta diária já calculada: kcal e gramas de proteína, carboidrato e gordura), "objective", "training" (musculação e esporte: quantos dias, "period" = morning, afternoon, evening ou varies, e "carbsPerKg" da meta), "meals" (nomes das refeições que a pessoa já tem, em ordem), "mealsPerDay", "restrictions", "allergies", "dislikedFoods", "preferences" (texto livre: alimentos que a pessoa prefere e os que pede para evitar), "supplements" (suplementos que a pessoa usa, ex.: whey), "budget" e "candidates" (alimentos disponíveis: "n" é o id, mais nome, categoria e valores por 100 g).
 
 Regras:
 - Use somente alimentos de "candidates", referenciados pelo número "n". Nunca invente alimentos nem números. Os candidatos já excluem restrições, alergias e alimentos que a pessoa não come.
