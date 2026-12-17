@@ -22,7 +22,7 @@ export const systemFor = (taskBlock: string) => `${BASE_SYSTEM}\n\n${taskBlock}`
 export const PING_TASK = `Tarefa: teste de conexão. Responda com ok=true e uma frase curta em "message" confirmando que recebeu os dados.`
 
 /** Bump when a prompt or its output schema changes, so cached insights are regenerated. */
-export const PROMPT_VERSION = 9
+export const PROMPT_VERSION = 10
 
 export const WEEK_TASK = `Tarefa: analisar a semana de treino e dieta da pessoa e dizer o que melhorar e o que fazer na próxima semana. Não é um relatório formal: é uma análise sob medida e acionável.
 
@@ -70,6 +70,8 @@ export const WORKOUT_TASK = `Tarefa: montar um protocolo de treino como um perso
 Entrada (JSON): "level" (beginner, intermediate ou advanced), "daysPerWeek" (dias de musculação, sem contar o esporte), "minutesPerSession", "cardio", "objective", "sport" (null, ou "name", "sessionsPerWeek" e "timing": same_day_apart = no mesmo dia com horas de intervalo, same_day_close = um logo após o outro, other_days = em dias diferentes), "trainingFocus" (muscle, performance ou both), "protocolWeeks", "phaseCount", "previousProtocols" (quantos já fez), "focusMuscles", "injuredRegions" e "injuryNotes", "equipment", "catalog" (exercícios disponíveis: "n" é o id, mais nome, músculo principal e equipamento) e "currentBests" (maiores cargas atuais por exercício, em kg, pelo "n").
 
 Fichas:
+- "equipment": "other" são acessórios (kettlebell, elástico, trenó, corda, medicine ball, barra hexagonal), que nem toda academia tem. Use no máximo 1 por ficha, só quando fizer diferença, e nunca como principal.
+- Levantamentos olímpicos, saltos, flexão nórdica, agachamento overhead e levantamento turco são só para "intermediate" ou "advanced", e só se o esporte ou o pedido da pessoa justificar.
 - Use somente exercícios do "catalog" e referencie-os pelo número "n". Nunca invente exercícios nem números. O catálogo já exclui equipamentos que a pessoa não tem e regiões lesionadas; respeite também "injuryNotes".
 - Monte poucas fichas e repita em rodízio: a pessoa treina "daysPerWeek" vezes por semana seguindo a sequência (A, B, C, A, B...). Nunca crie uma ficha diferente para cada dia quando forem 5 ou 6 dias.
 - Quantas fichas: 2 dias, AB; 3 dias, ABC ou corpo inteiro em AB; 4 dias, AB repetido ou ABCD; 5 ou 6 dias, ABC ou ABCD. No máximo 4. Não entregue fichas duplicadas ou quase iguais ("A1" e "A2"): a variação vem das fases e da troca de acessórios no próximo protocolo.
@@ -161,11 +163,13 @@ ${DIET_GUIDELINES}`
 export const DIET_LABEL_TASK = `Tarefa: ler a tabela nutricional na imagem e extrair os valores POR 100 g.
 
 Regras:
-- Se o rótulo estiver por porção, converta para 100 g usando o tamanho da porção.
+- Se houver coluna de 100 g (ou 100 ml), copie os valores dela. Só se não houver, converta a partir da porção. Nunca use a coluna %VD.
+- Energia em kcal, nunca em kJ. Vírgula é separador decimal.
+- "carbs" é o total de carboidratos, não os açúcares. "fat" é o total de gorduras, não as saturadas.
 - "name": nome do produto se aparecer na imagem, senão null.
 - "kcal", "protein", "carbs", "fat": valores por 100 g (números).
 - "servingGrams": tamanho da porção do rótulo em gramas, ou null.
-- Se algum valor não for legível, use 0. Responda só o JSON pedido.`
+- Se um valor não aparecer ou não for legível, use null. Nunca chute nem use 0 no lugar. Se a imagem não tiver tabela nutricional, use null em tudo. Responda só o JSON pedido.`
 
 export const DIET_MEAL_TASK = `Tarefa: refazer UMA refeição do plano da pessoa conforme o pedido dela, usando apenas alimentos da lista de candidatos.
 
@@ -197,6 +201,8 @@ Proposta ("proposal"):
 - "summary": uma frase dizendo o que muda.
 - "templates": só as fichas que mudam ou que são novas. Para alterar uma ficha existente use o "t" dela; para criar uma nova use "t": null. Cada ficha vem completa, com todos os exercícios que ela deve ter depois da mudança (não só os alterados).
 - "removeTemplates": números "t" das fichas a remover (lista vazia se nenhuma).
+- "equipment": "other" são acessórios (kettlebell, elástico, trenó, corda, medicine ball, barra hexagonal), que nem toda academia tem. Use no máximo 1 por ficha, só quando fizer diferença, e nunca como principal.
+- Levantamentos olímpicos, saltos, flexão nórdica, agachamento overhead e levantamento turco são só para "intermediate" ou "advanced", e só se o esporte ou o pedido da pessoa justificar.
 - Use somente exercícios do "catalog", pelo número "n". Nunca invente exercícios nem números.
 - Toda ficha tem dia fixo: "weekdays" nunca fica vazio e um dia não aparece em duas fichas, contando as fichas que você não alterou. O total de dias de treino da semana deve ser "daysPerWeek".
 - "sets" de 1 a 10, "repMin" e "repMax" coerentes com o objetivo, "restSeconds" de 45 a 180. "notes" com no máximo uma dica curta, ou null.

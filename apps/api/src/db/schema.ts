@@ -157,6 +157,8 @@ export const foods = pgTable('foods', {
   fiber: per100(),
   servingName: text(),
   servingGrams: numeric({ precision: 6, scale: 1, mode: 'number' }),
+  // Product code (EAN) of a custom food, so scanning the same package again finds it.
+  barcode: text(),
   ownerId: uuid().references(() => users.id, { onDelete: 'cascade' }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index().on(t.ownerId)])

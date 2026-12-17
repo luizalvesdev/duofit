@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => ({
             handler: 'CacheFirst',
             options: {
               cacheName: 'exercise-images',
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 180 },
+              expiration: { maxEntries: 600, maxAgeSeconds: 60 * 60 * 24 * 180 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

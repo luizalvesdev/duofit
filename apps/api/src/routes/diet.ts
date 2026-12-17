@@ -31,6 +31,9 @@ const foodColumns = {
 
 const visibleTo = (userId: string) => or(isNull(foods.ownerId), eq(foods.ownerId, userId))
 
+// The same product reads as 12 digits (UPC-A) or 13 (EAN-13 with a leading zero) depending on the reader.
+const normalizeBarcode = (code: string) => (code.length === 12 ? `0${code}` : code)
+
 const customFoodSchema = z.object({
   name: z.string().trim().min(2).max(100),
   kcal: z.number().min(0).max(900),
@@ -40,6 +43,7 @@ const customFoodSchema = z.object({
   fiber: macro.default(0),
   servingName: z.string().trim().max(40).nullable().default(null),
   servingGrams: grams.nullable().default(null),
+  barcode: z.string().regex(/^\d{8,14}$/).transform(normalizeBarcode).nullable().default(null),
 })
 
 const logSchema = z.object({
@@ -162,26 +166,36 @@ export const dietRoutes = new Hono<AppEnv>()
       .returning(foodColumns)
     return c.json({ food }, 201)
   })
-  // Looks a barcode up on Open Food Facts (public DB) and returns per-100g macros to prefill a custom food.
+  // Looks a barcode up: first among the person's own foods, then on Open Food Facts (public DB), which returns
+  // per-100g macros to prefill a custom food. Macros the database lacks come as null, never as a made-up zero.
   // Only the barcode and a generic client name leave the server; no user data is sent.
   .get('/foods/barcode/:code', async (c) => {
-    const code = c.req.param('code').replace(/\D/g, '')
-    if (code.length < 6 || code.length > 14) return c.json({ error: 'invalid_code' }, 400)
+    const code = normalizeBarcode(c.req.param('code').replace(/\D/g, ''))
+    if (code.length < 8 || code.length > 14) return c.json({ error: 'invalid_code' }, 400)
+    const [saved] = await createDb(c.env.DATABASE_URL)
+      .select(foodColumns)
+      .from(foods)
+      .where(and(eq(foods.ownerId, c.get('userId')), eq(foods.barcode, code)))
+      .orderBy(desc(foods.createdAt))
+      .limit(1)
+    if (saved) return c.json({ ...saved, saved: true })
     let data: { status?: number; product?: { product_name?: string; product_name_pt?: string; brands?: string; serving_quantity?: number | string; nutriments?: Record<string, number | undefined> } }
     try {
       const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_pt,brands,nutriments,serving_quantity`, {
         headers: { 'User-Agent': 'DuoFit/1.0 (diet tracker)' },
+        signal: AbortSignal.timeout(8000),
       })
-      if (!res.ok) return c.json({ error: 'not_found' }, 404)
+      if (res.status === 404) return c.json({ error: 'not_found' }, 404)
+      if (!res.ok) return c.json({ error: 'lookup_failed' }, 502)
       data = (await res.json()) as typeof data
     } catch {
       return c.json({ error: 'lookup_failed' }, 502)
     }
     if (!data || data.status === 0 || !data.product) return c.json({ error: 'not_found' }, 404)
     const n = data.product.nutriments ?? {}
-    const kcal = n['energy-kcal_100g'] ?? n['energy-kcal_value']
+    const kcal = n['energy-kcal_100g']
     if (kcal == null) return c.json({ error: 'no_nutrition' }, 404)
-    const r1 = (v: number | undefined) => Math.min(100, Math.max(0, Math.round((Number(v) || 0) * 10) / 10))
+    const r1 = (v: number | undefined) => (v == null || !Number.isFinite(Number(v)) ? null : Math.min(100, Math.max(0, Math.round(Number(v) * 10) / 10)))
     const name = String(data.product.product_name_pt || data.product.product_name || data.product.brands || `Produto ${code}`).slice(0, 100)
     const serving = Number(data.product.serving_quantity)
     return c.json({

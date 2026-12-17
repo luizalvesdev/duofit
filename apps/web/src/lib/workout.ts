@@ -175,7 +175,7 @@ export const equipmentLabels: Record<Equipment, string> = {
   cable: 'Polia',
   ez_bar: 'Barra W',
   bodyweight: 'Peso corporal',
-  other: 'Outro',
+  other: 'Acessórios',
 }
 
 export const setTypeInfo: Record<SetType, { short: string; label: string; className: string }> = {

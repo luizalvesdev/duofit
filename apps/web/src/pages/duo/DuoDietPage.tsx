@@ -2,13 +2,14 @@ import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Page, PageTitle } from '../../components/AppLayout'
 import { AiConsent } from '../../components/AiConsent'
-import { Scanner } from '../../components/FoodSearch'
+import { PhotoInput, Scanner } from '../../components/FoodSearch'
 import { NumericInput } from '../../components/NumericInput'
 import { Button, ErrorText, Input } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { foodLabel } from '../../lib/diet'
 import { AI_DIET_DRAFT_DISCLAIMER, aiErrorMessage, type AiProfile, type DuoDietDraft, type Insight } from '../../lib/ai'
 import { useBackClose } from '../../lib/backStack'
+import { isComplete, looksWrong, lookupBarcode, readLabel, type CompleteProduct as Product, type Macro, type ProductData } from '../../lib/product'
 import { useDismiss } from '../../lib/useDismiss'
 import { Loading, Offline, useApi } from '../../lib/useApi'
 import { DuoTabs } from './DuoPage'
@@ -76,12 +77,10 @@ function MemberColumn({ member, onImprove }: { member: Member; onImprove: (mealN
   )
 }
 
-type Product = { name: string; kcal: number; protein: number; carbs: number; fat: number; servingGrams: number | null }
-
-function ManualProduct({ onSet }: { onSet: (p: Product) => void }) {
-  const [name, setName] = useState('')
-  const [portion, setPortion] = useState<number | null>(null)
-  const [v, setV] = useState<Record<'kcal' | 'protein' | 'carbs' | 'fat', number | null>>({ kcal: null, protein: null, carbs: null, fat: null })
+function ManualProduct({ initial, onSet }: { initial: ProductData | null; onSet: (p: Product) => void }) {
+  const [name, setName] = useState(initial?.name ?? '')
+  const [portion, setPortion] = useState<number | null>(initial ? 100 : null)
+  const [v, setV] = useState<Record<Macro, number | null>>({ kcal: initial?.kcal ?? null, protein: initial?.protein ?? null, carbs: initial?.carbs ?? null, fat: initial?.fat ?? null })
   const ready = name.trim().length >= 2 && !!portion && Object.values(v).every((x) => x !== null)
   const per100 = (x: number) => Math.round((x / portion!) * 1000) / 10
   return (
@@ -96,9 +95,11 @@ function ManualProduct({ onSet }: { onSet: (p: Product) => void }) {
           </label>
         ))}
       </div>
+      {initial && <p className="text-xs text-amber-300">Valores por 100 g. Confira com a embalagem e complete o que faltar.</p>}
+      {looksWrong(v) && <p className="text-xs text-amber-300">As calorias não batem com os macros. Confira os números.</p>}
       <button
         disabled={!ready}
-        onClick={() => onSet({ name, kcal: per100(v.kcal!), protein: per100(v.protein!), carbs: per100(v.carbs!), fat: per100(v.fat!), servingGrams: portion })}
+        onClick={() => onSet({ name, kcal: per100(v.kcal!), protein: per100(v.protein!), carbs: per100(v.carbs!), fat: per100(v.fat!), servingGrams: initial?.servingGrams || portion })}
         className="rounded-lg bg-zinc-800 py-2 text-sm font-semibold text-lime-400 disabled:opacity-40"
       >
         Usar produto
@@ -124,6 +125,8 @@ function ImproveMealModal({
   useBackClose(() => (mode === 'scan' ? setMode('none') : dismiss(onClose)))
   const [instruction, setInstruction] = useState('')
   const [product, setProduct] = useState<Product | null>(null)
+  // Read from a barcode or photo, waiting for the person to check it.
+  const [partial, setPartial] = useState<ProductData | null>(null)
   const [mode, setMode] = useState<'none' | 'manual' | 'scan'>('none')
   const [busy, setBusy] = useState('')
   const [saving, setSaving] = useState(false)
@@ -135,29 +138,30 @@ function ImproveMealModal({
     setBusy('Buscando produto…')
     setError('')
     try {
-      setProduct(await api<Product>(`/diet/foods/barcode/${code}`))
+      const found = await lookupBarcode(code)
+      if (isComplete(found)) setProduct({ name: found.name, kcal: found.kcal, protein: found.protein, carbs: found.carbs, fat: found.fat, servingGrams: found.servingGrams })
+      else review(found)
     } catch (e) {
-      setError(e instanceof ApiError && e.code === 'not_found' ? 'Produto não encontrado na base.' : 'Não deu para buscar o código.')
+      const missing = e instanceof ApiError && (e.code === 'not_found' || e.code === 'no_nutrition')
+      setError(missing ? 'Produto não encontrado. Toque em "Foto do rótulo" e fotografe a tabela nutricional.' : 'Não deu para buscar o código. Tente de novo.')
     } finally {
       setBusy('')
     }
   }
 
+  function review(p: ProductData) {
+    setPartial(p)
+    setMode('manual')
+  }
+
   async function fromPhoto(file: File) {
+    setMode('none')
     setBusy('Lendo o rótulo…')
     setError('')
     try {
-      const dataUrl = await new Promise<string>((res, rej) => {
-        const r = new FileReader()
-        r.onload = () => res(r.result as string)
-        r.onerror = () => rej(r.error)
-        r.readAsDataURL(file)
-      })
-      const data = await api<Omit<Product, 'name'> & { name: string | null }>('/ai/nutrition-from-label', {
-        method: 'POST',
-        body: { image: dataUrl.split(',')[1], mediaType: file.type },
-      })
-      setProduct({ ...data, name: data.name || 'Produto do rótulo' })
+      const data = await readLabel(file)
+      if (data) review(data)
+      else setError('Não achei a tabela nutricional nessa foto. Chegue mais perto e evite reflexo.')
     } catch (e) {
       setError(e instanceof ApiError ? aiErrorMessage(e) : 'Não deu para ler o rótulo. Tente a foto mais nítida ou digite os valores.')
     } finally {
@@ -202,10 +206,10 @@ function ImproveMealModal({
               <div className="flex flex-wrap gap-2 text-sm">
                 <button onClick={() => setMode('scan')} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-lime-400">Código de barras</button>
                 <button onClick={() => fileRef.current?.click()} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-lime-400">Foto do rótulo</button>
-                <button onClick={() => setMode(mode === 'manual' ? 'none' : 'manual')} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300">Digitar</button>
+                <button onClick={() => { setPartial(null); setMode(mode === 'manual' ? 'none' : 'manual') }} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300">Digitar</button>
               </div>
-              {mode === 'manual' && <ManualProduct onSet={(p) => { setProduct(p); setMode('none') }} />}
-              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => e.target.files?.[0] && fromPhoto(e.target.files[0])} />
+              {mode === 'manual' && <ManualProduct initial={partial} onSet={(p) => { setProduct(p); setMode('none') }} />}
+              <PhotoInput inputRef={fileRef} onPhoto={fromPhoto} />
             </>
           )}
           {busy && <p className="text-sm text-zinc-400">{busy}</p>}

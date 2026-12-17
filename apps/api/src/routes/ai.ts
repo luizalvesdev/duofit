@@ -480,10 +480,10 @@ export const aiRoutes = new Hono<AppEnv>()
       const body = c.req.valid('json')
       const schema = z.object({
         name: z.string().max(100).nullable().optional(),
-        kcal: z.number().min(0).max(900),
-        protein: z.number().min(0).max(100),
-        carbs: z.number().min(0).max(100),
-        fat: z.number().min(0).max(100),
+        kcal: z.number().min(0).max(900).nullable(),
+        protein: z.number().min(0).max(100).nullable(),
+        carbs: z.number().min(0).max(100).nullable(),
+        fat: z.number().min(0).max(100).nullable(),
         servingGrams: z.number().min(0).max(2000).nullable().optional(),
       })
       const result = await generateStructuredFromImage({

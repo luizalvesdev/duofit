@@ -9,6 +9,9 @@ import { Icon } from './Icon'
 // free-exercise-db ships two frames per exercise (…/0.jpg start, …/1.jpg end).
 const secondFrame = (src: string) => (/\/0\.\w+$/.test(src) ? src.replace(/\/0(\.\w+)$/, '/1$1') : null)
 
+// No video library covers the whole catalog under a free license, so this opens a search for the movement.
+const videoSearch = (name: string) => `https://www.youtube.com/results?search_query=${encodeURIComponent(`como fazer ${name} execução correta`)}`
+
 function ExercisePreview({ exercise, onClose }: { exercise: Exercise; onClose: () => void }) {
   const first = exerciseImage(exercise)
   const second = first ? secondFrame(first) : null
@@ -68,6 +71,14 @@ function ExercisePreview({ exercise, onClose }: { exercise: Exercise; onClose: (
             {exercise.secondaryMuscles.length > 0 && ` + ${exercise.secondaryMuscles.map((m) => muscleLabels[m]).join(', ')}`}
             {' · '}{equipmentLabels[exercise.equipment]}
           </p>
+          <a
+            href={videoSearch(exercise.name)}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 rounded-xl border border-line-strong py-3 text-center text-sm font-semibold text-lime-400"
+          >
+            Ver vídeos no YouTube
+          </a>
         </div>
       </div>
     </div>,
