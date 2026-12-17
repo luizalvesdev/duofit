@@ -4,13 +4,13 @@ import { useAuth } from '../auth/AuthContext'
 import { Page } from '../components/AppLayout'
 import { Icon } from '../components/Icon'
 import { MacroBars } from '../components/MacroBars'
-import { db } from '../lib/db'
+import { db, recentSessions } from '../lib/db'
 import { sum, type DayResponse } from '../lib/diet'
 import { objectiveLabels, todayIso } from '../lib/nutrition'
 import { startSession } from '../lib/session'
 import type { ProfileResponse } from '../lib/types'
 import { Loading, useApi } from '../lib/useApi'
-import { formatDuration, formatKg } from '../lib/workout'
+import { formatDuration, formatKg, nextTemplate } from '../lib/workout'
 import type { Campaign, Feed } from './duo/types'
 
 const avatar = (isMe: boolean) => (isMe ? 'bg-lime-400 text-ink' : 'bg-pr text-pr-ink')
@@ -26,13 +26,21 @@ function SyncPill() {
   )
 }
 
-function TodayWorkout() {
+const dayLabel = (iso: string) => {
+  const date = new Date(iso)
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000)
+  if (days <= 0) return 'hoje'
+  if (days === 1) return 'ontem'
+  return days < 7
+    ? date.toLocaleDateString('pt-BR', { weekday: 'long' })
+    : date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
+}
+
+function NextWorkout() {
   const navigate = useNavigate()
-  const templates = useLiveQuery(() => db.templates.toArray(), [], [])
+  const plan = useLiveQuery(async () => ({ templates: await db.templates.toArray(), recent: await recentSessions() }), [])
   const exercises = useLiveQuery(() => db.exercises.toArray(), [], [])
   const active = useLiveQuery(() => db.active.get('active'), [])
-  const today = new Date().getDay()
-  const template = templates.find((t) => t.weekdays.includes(today))
   const names = new Map(exercises.map((e) => [e.id, e.name]))
 
   if (active) {
@@ -45,27 +53,31 @@ function TodayWorkout() {
     )
   }
 
-  if (!template) {
+  if (!plan) return null
+  const next = nextTemplate(plan.templates, plan.recent)
+  if (!next) {
     return (
       <Link to="/treinos" className="card grid gap-2 p-6">
-        <span className="label-caps">Treino de hoje</span>
-        <span className="num text-3xl font-bold">Dia livre</span>
-        <span className="text-sm text-zinc-400">Nenhuma ficha marcada para hoje. Ver fichas →</span>
+        <span className="label-caps">Próximo treino</span>
+        <span className="num text-3xl font-bold">Nenhuma ficha</span>
+        <span className="text-sm text-zinc-400">Crie sua primeira ficha para começar a treinar →</span>
       </Link>
     )
   }
+  const { template, last } = next
 
   return (
     <div className="grid gap-4 rounded-3xl bg-lime-400 p-6 text-ink">
       <Link to={`/treinos/${template.id}/ver`} className="grid gap-4">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-extrabold tracking-[0.08em] uppercase">Treino de hoje</span>
+          <span className="text-xs font-extrabold tracking-[0.08em] uppercase">Próximo treino</span>
           <span className="text-sm font-semibold opacity-75">{template.items.length} exercícios</span>
         </div>
         <span className="num text-4xl leading-none font-bold lg:text-[44px]">{template.name}</span>
         <p className="text-sm leading-relaxed font-medium opacity-85">
           {template.items.map((i) => names.get(i.exerciseId) ?? '…').join(' · ')}
         </p>
+        {last && <p className="text-sm font-semibold opacity-75">Último: {last.name}, {dayLabel(last.startedAt)}</p>}
       </Link>
       <button
         onClick={async () => {
@@ -144,7 +156,7 @@ export function HomePage() {
 
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <div className="grid gap-5">
-          <TodayWorkout />
+          <NextWorkout />
           {profile.error && <p className="card p-5 text-sm text-zinc-400">Sem internet. Os treinos continuam funcionando.</p>}
           {diet.data && (
             <MacroBars title="Dieta de hoje" action={<Link to="/dieta" className="text-sm font-bold">Abrir diário</Link>} total={sum(diet.data.logs)} goal={goal} />

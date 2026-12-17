@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router'
-import { db } from '../lib/db'
+import { db, recentSessions } from '../lib/db'
 import { startSession } from '../lib/session'
-import { weekdayLabels, type Template } from '../lib/workout'
+import { nextTemplate, weekdayLabels, weekRank, type Template } from '../lib/workout'
 
 export function WorkoutsPage() {
   const navigate = useNavigate()
@@ -10,7 +10,8 @@ export function WorkoutsPage() {
   const exercises = useLiveQuery(() => db.exercises.toArray(), [], [])
   const active = useLiveQuery(() => db.active.get('active'), [])
   const pending = useLiveQuery(() => db.outbox.count(), [], 0)
-  const today = new Date().getDay()
+  const recent = useLiveQuery(recentSessions, [])
+  const nextId = recent && nextTemplate(templates, recent)?.template.id
   const names = new Map(exercises.map((e) => [e.id, e.name]))
 
   async function start(template: Template) {
@@ -21,10 +22,9 @@ export function WorkoutsPage() {
 
   // Order by weekday, Monday first (Seg, Ter, Qua… Dom), so the list follows the training week. Changing a
   // ficha's day re-sorts it into place. Fichas without a fixed day sink to the end, then break ties by name.
-  const weekRank = (weekdays: number[]) =>
-    weekdays.length ? Math.min(...weekdays.map((d) => (d + 6) % 7)) : Infinity
+  const firstRank = (weekdays: number[]) => (weekdays.length ? Math.min(...weekdays.map(weekRank)) : Infinity)
   const sorted = [...templates].sort(
-    (a, b) => weekRank(a.weekdays) - weekRank(b.weekdays) || a.name.localeCompare(b.name),
+    (a, b) => firstRank(a.weekdays) - firstRank(b.weekdays) || a.name.localeCompare(b.name),
   )
 
   return (
@@ -60,7 +60,7 @@ export function WorkoutsPage() {
                 {template.weekdays.length
                   ? template.weekdays.map((d) => weekdayLabels[d]).join(' · ')
                   : 'Sem dia fixo'}
-                {template.weekdays.includes(today) && <span className="ml-2 text-lime-400">hoje</span>}
+                {template.id === nextId && <span className="ml-2 text-lime-400">próximo</span>}
               </p>
             </Link>
             <Link to={`/treinos/${template.id}`} className="text-sm text-zinc-400">Editar</Link>

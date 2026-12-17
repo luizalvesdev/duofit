@@ -45,6 +45,41 @@ export function applySwaps<T extends { exerciseId: string }>(items: T[], swaps: 
   return next
 }
 
+export type RecentSession = { id: string; templateId: string | null; startedAt: string }
+
+// Monday-first position of a weekday (0 = Sunday), so a sequence follows the training week.
+export const weekRank = (weekday: number) => (weekday + 6) % 7
+
+// Next template in the weekly sequence after the last one done, however many days were skipped in between.
+// `recent` is newest first. Weekdays only set the order; without history the next one on the calendar is suggested.
+export function nextTemplate(templates: Template[], recent: RecentSession[], today = new Date().getDay()) {
+  const byName = [...templates].sort((a, b) => a.name.localeCompare(b.name))
+  const scheduled = byName
+    .flatMap((template) => template.weekdays.map((day) => ({ template, rank: weekRank(day) })))
+    .sort((a, b) => a.rank - b.rank)
+  const slots = scheduled.length ? scheduled : byName.map((template) => ({ template, rank: 0 }))
+  if (!slots.length) return null
+
+  const idAt = (index: number) => slots[((index % slots.length) + slots.length) % slots.length].template.id
+  // Sessions outside the sequence (loose workouts, deleted templates) don't move it.
+  const done = recent.filter((s) => slots.some((slot) => slot.template.id === s.templateId))
+  const last = done[0]
+  if (!last) return { template: (slots.find((s) => s.rank >= weekRank(today)) ?? slots[0]).template, last: null }
+
+  // A template can appear on several days: pick the slot whose preceding ones best match what was done before it.
+  let current = 0
+  let best = 0
+  slots.forEach((_, index) => {
+    let matches = 0
+    while (matches < done.length && matches < slots.length && idAt(index - matches) === done[matches].templateId) matches++
+    if (matches > best) [current, best] = [index, matches]
+  })
+  return {
+    template: slots[(current + 1) % slots.length].template,
+    last: { name: slots[current].template.name, startedAt: last.startedAt },
+  }
+}
+
 export type Best = {
   exerciseId: string
   weight: number

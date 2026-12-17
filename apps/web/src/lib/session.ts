@@ -308,7 +308,8 @@ export async function finishSession() {
 
   const swapped = await templateSwaps(session)
 
-  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance, db.templates], async () => {
+  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance, db.templates, db.recentSessions], async () => {
+    await db.recentSessions.put({ id: payload.id, templateId: payload.templateId, startedAt: payload.startedAt })
     await db.outbox.put({ id: session.sessionId, payload, templateSwaps: swapped, createdAt: Date.now() })
     if (swapped) {
       await db.templates.where('id').equals(swapped.templateId).modify((t) => {

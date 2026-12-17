@@ -1,9 +1,9 @@
 import { api, ApiError } from './api'
 import { db, type LastPerformance, type PendingSession } from './db'
-import { applySwaps, type Best, type Exercise, type SetType, type Template } from './workout'
+import { applySwaps, type Best, type Exercise, type RecentSession, type SetType, type Template } from './workout'
 
 type HistoryResponse = {
-  sessions: { id: string; startedAt: string }[]
+  sessions: RecentSession[]
   sets: {
     sessionId: string
     exerciseId: string
@@ -77,11 +77,14 @@ export async function refreshCache() {
     api<HistoryResponse>('/sessions/history'),
   ])
 
-  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance, db.outbox], async () => {
-    await Promise.all([db.exercises.clear(), db.templates.clear(), db.bests.clear(), db.lastPerformance.clear()])
+  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance, db.recentSessions, db.outbox], async () => {
+    await Promise.all([db.exercises.clear(), db.templates.clear(), db.bests.clear(), db.lastPerformance.clear(), db.recentSessions.clear()])
     await db.exercises.bulkPut(exercises)
-    // A workout finished while this was loading may still have swaps the server doesn't know about.
-    const pending = (await db.outbox.toArray()).flatMap((item) => item.templateSwaps ?? [])
+    // A workout finished while this was loading is still unknown to the server: keep it and its swaps.
+    const unsynced = await db.outbox.toArray()
+    const pending = unsynced.flatMap((item) => item.templateSwaps ?? [])
+    const toRecent = ({ id, templateId, startedAt }: RecentSession) => ({ id, templateId, startedAt })
+    await db.recentSessions.bulkPut([...history.sessions, ...unsynced.map((item) => item.payload as RecentSession)].map(toRecent))
     await db.templates.bulkPut(
       templates.map((t) => ({ ...t, items: applySwaps(t.items, pending.filter((p) => p.templateId === t.id).flatMap((p) => p.swaps)) })),
     )
