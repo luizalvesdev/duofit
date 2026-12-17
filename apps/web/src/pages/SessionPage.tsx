@@ -24,11 +24,9 @@ import {
   removeSet,
   replaceExercise,
   resumeAfterIdle,
-  saveTemplateSwaps,
   setExerciseRest,
   setRest,
   startClock,
-  swappedTemplate,
   toggleComplete,
   updateSet,
 } from '../lib/session'
@@ -397,7 +395,7 @@ export function SessionPage() {
   const [picking, setPicking] = useState(false)
   const [swapping, setSwapping] = useState<number | null>(null)
   const [missing, setMissing] = useState<{ index: number; setIndex: number; fields: ('weight' | 'reps')[] } | null>(null)
-  const [summary, setSummary] = useState<{ sets: number; records: number } | null>(null)
+  const [summary, setSummary] = useState<{ sets: number; records: number; swaps: number } | null>(null)
   const now = useNow()
   const reorder = useDragReorder((from, to) => {
     setMissing(null)
@@ -448,6 +446,11 @@ export function SessionPage() {
           {summary.sets} séries
           {summary.records > 0 && <span className="text-purple-300"> · {summary.records} PR{summary.records > 1 ? 's' : ''} 🏆</span>}
         </p>
+        {summary.swaps > 0 && (
+          <p className="text-sm text-zinc-400">
+            {summary.swaps === 1 ? 'O exercício trocado foi salvo na ficha.' : `Os ${summary.swaps} exercícios trocados foram salvos na ficha.`}
+          </p>
+        )}
         <button onClick={() => navigate('/')} className="mt-4 h-13 rounded-[14px] bg-lime-400 px-6 font-extrabold text-ink">Voltar ao início</button>
       </main>
     )
@@ -467,14 +470,7 @@ export function SessionPage() {
     if (completed === 0) return alert('Conclua pelo menos uma série antes de finalizar.')
     const pendingSets = totalSets - completed
     if (pendingSets > 0 && !confirm(`${pendingSets} série(s) não concluída(s) serão descartadas. Finalizar?`)) return
-    const swaps = await swappedTemplate(session!)
-    const updateTemplate = swaps !== null && confirm(
-      `Você trocou ${swaps.swaps} exercício(s) neste treino. Atualizar a ficha "${swaps.template.name}" com as trocas?`,
-    )
     setSummary((await finishSession()) ?? null)
-    if (updateTemplate) {
-      saveTemplateSwaps(swaps).catch(() => alert('Não foi possível atualizar a ficha. Editar fichas precisa de internet.'))
-    }
   }
 
   async function discard() {

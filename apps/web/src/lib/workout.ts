@@ -31,6 +31,20 @@ export type Template = {
   items: TemplateItem[]
 }
 
+// An exercise swapped mid-workout: template item `index` went from one exercise to another.
+export type TemplateSwap = { index: number; from: string; to: string }
+
+// Safe to run twice and on a template edited since the workout started: an item only changes while it still holds `from`.
+export function applySwaps<T extends { exerciseId: string }>(items: T[], swaps: TemplateSwap[]): T[] {
+  const next = [...items]
+  for (const { index, from, to } of swaps) {
+    if (next[index]?.exerciseId === to) continue
+    const target = next[index]?.exerciseId === from ? index : next.findIndex((item) => item.exerciseId === from)
+    if (target >= 0) next[target] = { ...next[target], exerciseId: to }
+  }
+  return next
+}
+
 export type Best = {
   exerciseId: string
   weight: number

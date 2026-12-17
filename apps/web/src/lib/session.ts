@@ -1,8 +1,7 @@
 import { db, type ActiveExercise, type ActiveSession, type ActiveSet } from './db'
-import { api } from './api'
 import { cancelRestAlert, prepareRestAlert, scheduleRestAlert } from './restAlert'
 import { flushOutbox, refreshCache } from './sync'
-import { detectRecords, mergeBest, type Best, type RecordKind, type SetType, type Template } from './workout'
+import { applySwaps, detectRecords, mergeBest, type Best, type RecordKind, type SetType, type Template } from './workout'
 
 const DEFAULT_REST = 90
 
@@ -29,6 +28,7 @@ export async function startSession(template: Template) {
     template.items.map(async (item, templateItem) => ({
       exerciseId: item.exerciseId,
       templateItem,
+      templateExerciseId: item.exerciseId,
       restSeconds: item.restSeconds,
       repMin: item.repMin,
       repMax: item.repMax,
@@ -246,26 +246,16 @@ export async function discardSession() {
   await db.active.delete('active')
 }
 
-// Template items whose exercise was swapped during the session, with the new exercise in place.
-// Returns null when there is nothing to write back.
-export async function swappedTemplate(session: ActiveSession) {
-  if (!session.templateId) return null
-  const template = await db.templates.get(session.templateId)
-  if (!template) return null
-  const items = template.items.map(({ exerciseId, targetSets, repMin, repMax, restSeconds, notes }) => ({ exerciseId, targetSets, repMin, repMax, restSeconds, notes }))
-  let swaps = 0
-  for (const block of session.exercises) {
-    const item = block.templateItem === undefined ? undefined : items[block.templateItem]
-    if (!item || item.exerciseId === block.exerciseId) continue
-    item.exerciseId = block.exerciseId
-    swaps++
-  }
-  return swaps ? { template, items, swaps } : null
-}
-
-export async function saveTemplateSwaps({ template, items }: NonNullable<Awaited<ReturnType<typeof swappedTemplate>>>) {
-  await api(`/templates/${template.id}`, { method: 'PUT', body: { name: template.name, weekdays: template.weekdays, items } })
-  await refreshCache()
+// Exercises swapped during the workout, to be written back to the template it started from.
+async function templateSwaps(session: ActiveSession) {
+  const template = session.templateId ? await db.templates.get(session.templateId) : undefined
+  if (!template) return undefined
+  const swaps = session.exercises.flatMap(({ templateItem: index, templateExerciseId, exerciseId: to }) => {
+    if (index === undefined) return []
+    const from = templateExerciseId ?? template.items[index]?.exerciseId
+    return from && from !== to ? [{ index, from, to }] : []
+  })
+  return swaps.length ? { templateId: template.id, swaps } : undefined
 }
 
 export async function finishSession() {
@@ -316,8 +306,15 @@ export async function finishSession() {
     records: [...finalRecords.values()].map((r) => ({ id: crypto.randomUUID(), ...r })),
   }
 
-  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance], async () => {
-    await db.outbox.put({ id: session.sessionId, payload, createdAt: Date.now() })
+  const swapped = await templateSwaps(session)
+
+  await db.transaction('rw', [db.active, db.outbox, db.bests, db.lastPerformance, db.templates], async () => {
+    await db.outbox.put({ id: session.sessionId, payload, templateSwaps: swapped, createdAt: Date.now() })
+    if (swapped) {
+      await db.templates.where('id').equals(swapped.templateId).modify((t) => {
+        t.items = applySwaps(t.items, swapped.swaps)
+      })
+    }
     for (const exercise of session.exercises) {
       const done = sets.filter((s) => s.exerciseId === exercise.exerciseId)
       if (done.length === 0) continue
@@ -332,6 +329,7 @@ export async function finishSession() {
     await db.active.delete('active')
   })
 
-  flushOutbox().catch(() => {})
-  return { sets: sets.length, records: payload.records.length }
+  const sync = swapped ? refreshCache : flushOutbox
+  sync().catch(() => {})
+  return { sets: sets.length, records: payload.records.length, swaps: swapped?.swaps.length ?? 0 }
 }

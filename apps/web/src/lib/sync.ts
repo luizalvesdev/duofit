@@ -1,6 +1,6 @@
-import { api } from './api'
-import { db, type LastPerformance } from './db'
-import type { Best, Exercise, SetType, Template } from './workout'
+import { api, ApiError } from './api'
+import { db, type LastPerformance, type PendingSession } from './db'
+import { applySwaps, type Best, type Exercise, type SetType, type Template } from './workout'
 
 type HistoryResponse = {
   sessions: { id: string; startedAt: string }[]
@@ -15,6 +15,24 @@ type HistoryResponse = {
   records: Best[]
 }
 
+// Applies the swaps to the server's current template, so edits made in the meantime are kept.
+async function pushTemplateSwaps({ templateId, swaps }: NonNullable<PendingSession['templateSwaps']>) {
+  const { templates } = await api<{ templates: Template[] }>('/templates')
+  const template = templates.find((t) => t.id === templateId)
+  if (!template) return
+  const items = applySwaps(template.items, swaps).map(({ exerciseId, targetSets, repMin, repMax, restSeconds, notes }) => ({
+    exerciseId, targetSets, repMin, repMax, restSeconds, notes,
+  }))
+  if (items.every((item, i) => item.exerciseId === template.items[i].exerciseId)) return
+  try {
+    await api(`/templates/${templateId}`, { method: 'PUT', body: { name: template.name, weekdays: template.weekdays, items } })
+  } catch (error) {
+    // Template or exercise no longer exists: retrying can't succeed and would block the whole outbox.
+    if (error instanceof ApiError && (error.status === 400 || error.status === 404)) return
+    throw error
+  }
+}
+
 let flushing: Promise<void> | null = null
 
 export function flushOutbox() {
@@ -23,6 +41,7 @@ export function flushOutbox() {
       const pending = await db.outbox.orderBy('createdAt').toArray()
       for (const item of pending) {
         await api(`/sessions/${item.id}`, { method: 'PUT', body: item.payload })
+        if (item.templateSwaps) await pushTemplateSwaps(item.templateSwaps)
         await db.outbox.delete(item.id)
       }
     } finally {
@@ -58,10 +77,14 @@ export async function refreshCache() {
     api<HistoryResponse>('/sessions/history'),
   ])
 
-  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance], async () => {
+  await db.transaction('rw', [db.exercises, db.templates, db.bests, db.lastPerformance, db.outbox], async () => {
     await Promise.all([db.exercises.clear(), db.templates.clear(), db.bests.clear(), db.lastPerformance.clear()])
     await db.exercises.bulkPut(exercises)
-    await db.templates.bulkPut(templates)
+    // A workout finished while this was loading may still have swaps the server doesn't know about.
+    const pending = (await db.outbox.toArray()).flatMap((item) => item.templateSwaps ?? [])
+    await db.templates.bulkPut(
+      templates.map((t) => ({ ...t, items: applySwaps(t.items, pending.filter((p) => p.templateId === t.id).flatMap((p) => p.swaps)) })),
+    )
     await db.bests.bulkPut(history.records)
     await db.lastPerformance.bulkPut(lastPerformanceFrom(history))
   })

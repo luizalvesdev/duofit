@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Best, Exercise, RecordKind, SetType, Template } from './workout'
+import type { Best, Exercise, RecordKind, SetType, Template, TemplateSwap } from './workout'
 
 export type ActiveSet = {
   id: string
@@ -17,6 +17,8 @@ export type ActiveExercise = {
   repMax: number | null
   // Index of the template item this block came from; lets a mid-workout swap be written back to the template.
   templateItem?: number
+  // Exercise that template item had when the workout started.
+  templateExerciseId?: string
   sets: ActiveSet[]
 }
 
@@ -45,6 +47,8 @@ export type LastPerformance = {
 export type PendingSession = {
   id: string
   payload: unknown
+  // Exercise swaps to write back to the template once the session is synced.
+  templateSwaps?: { templateId: string; swaps: TemplateSwap[] }
   createdAt: number
 }
 
