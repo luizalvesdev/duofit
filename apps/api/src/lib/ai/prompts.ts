@@ -22,7 +22,7 @@ export const systemFor = (taskBlock: string) => `${BASE_SYSTEM}\n\n${taskBlock}`
 export const PING_TASK = `Tarefa: teste de conexão. Responda com ok=true e uma frase curta em "message" confirmando que recebeu os dados.`
 
 /** Bump when a prompt or its output schema changes, so cached insights are regenerated. */
-export const PROMPT_VERSION = 10
+export const PROMPT_VERSION = 11
 
 export const WEEK_TASK = `Tarefa: analisar a semana de treino e dieta da pessoa e dizer o que melhorar e o que fazer na próxima semana. Não é um relatório formal: é uma análise sob medida e acionável.
 
@@ -123,9 +123,11 @@ ${evidenceBlock(DIET_EVIDENCE)}`
 
 export const DIET_DRAFT_TASK = `Tarefa: montar um rascunho de plano de dieta para um dia, usando apenas alimentos da lista de candidatos. A pessoa vai revisar antes de usar.
 
-Entrada (JSON): "target" (meta diária já calculada: kcal e gramas de proteína, carboidrato e gordura), "objective", "training" (musculação e esporte: quantos dias, "period" = morning, afternoon, evening ou varies, e "carbsPerKg" da meta), "meals" (nomes das refeições que a pessoa já tem, em ordem), "mealsPerDay", "restrictions", "allergies", "dislikedFoods", "preferences" (texto livre: alimentos que a pessoa prefere e os que pede para evitar), "supplements" (suplementos que a pessoa usa, ex.: whey), "budget" e "candidates" (alimentos disponíveis: "n" é o id, mais nome, categoria e valores por 100 g).
+Entrada (JSON): "target" (meta diária já calculada: kcal e gramas de proteína, carboidrato e gordura), "objective", "training" (musculação e esporte: quantos dias, "period" = morning, afternoon, evening ou varies, e "carbsPerKg" da meta), "meals" (nomes das refeições que a pessoa já tem, em ordem), "mealsPerDay", "restrictions", "allergies", "dislikedFoods", "preferences" (texto livre: alimentos que a pessoa prefere e os que pede para evitar), "supplements" (suplementos que a pessoa usa, ex.: whey), "budget", "home" (null, prefer ou only) e "candidates" (alimentos disponíveis: "n" é o id, mais nome, categoria, valores por 100 g e "home": true quando a pessoa tem em casa).
 
 Regras:
+- Com "home" = "only", todos os candidatos estão na casa da pessoa: monte o dia só com eles, repetindo alimento entre refeições se precisar. Com "home" = "prefer", monte a base com os marcados "home": true e use no máximo 4 alimentos fora de casa, só para cobrir o que falta (proteína, verdura, fruta).
+- Monte refeições do dia a dia brasileiro: café com pão, ovo, leite, fruta comum; almoço e jantar com arroz, feijão, carne e salada. Alimento incomum só se estiver marcado "home": true ou em "preferences".
 - Use somente alimentos de "candidates", referenciados pelo número "n". Nunca invente alimentos nem números. Os candidatos já excluem restrições, alergias e alimentos que a pessoa não come.
 - Respeite "preferences": priorize os alimentos que a pessoa gosta (ex.: prefere frango e carnes) e NÃO use os que ela pede para evitar, mesmo que estejam nos candidatos.
 - Se "supplements" indicar algo que a pessoa usa (ex.: whey) e houver um candidato correspondente, inclua em um lanche ou pós-treino. Não invente suplemento que não esteja nos candidatos.

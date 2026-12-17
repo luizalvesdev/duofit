@@ -6,6 +6,7 @@ import { activeMeals } from '../../routes/diet'
 import { searchable } from '../search'
 import { currentGoal } from '../stats'
 import { ageFrom, suggestTargets } from '../targets'
+import { foodsFromText, hasHomeFoods, homeFoodsOf, isEveryday } from './homeFoods'
 import { playsSport } from './questionnaire'
 import { AiError } from './errors'
 import { clampTargets } from './guard'
@@ -18,7 +19,12 @@ export type Macros = { kcal: number; proteinG: number; carbsG: number; fatG: num
 const round1 = (n: number) => Math.round(n * 10) / 10
 const MAX_CANDIDATES = 150
 
-// How many candidates each TACO category contributes. The user's most-used foods always come first.
+// Below this, everyday foods were mostly excluded (allergies, vegan...) and the rest of the table fills in.
+const MIN_EVERYDAY = 30
+// With "only what I have", fewer foods than this can't make a day.
+const MIN_HOME_FOODS = 6
+
+// How many candidates each TACO category contributes when filling in.
 const QUOTA: Record<string, number> = {
   'Carnes e derivados': 28,
   'Pescados e frutos do mar': 10,
@@ -205,14 +211,25 @@ export async function dietDraftContext(db: Db, userId: string, answers: Answers,
   const allowed = all.filter(canEat)
   const byId = new Map(allowed.map((f) => [f.id, f]))
 
+  const home = homeFoodsOf(answers, allowed)
+  const hasHome = hasHomeFoods(answers)
+  const onlyHome = hasHome && !!answers.homeOnly
+
   const picked = new Map<string, (typeof allowed)[number]>()
-  // The person's own custom foods (e.g. a specific whey they registered) are always candidates.
-  for (const f of allowed) if (f.ownerId) picked.set(f.id, f)
-  for (const u of used) {
-    const f = byId.get(u.foodId)
-    if (f) picked.set(f.id, f)
+  for (const id of home.ids) picked.set(id, byId.get(id)!)
+  if (!onlyHome) {
+    // The person's own custom foods (e.g. a specific whey they registered) are always candidates.
+    for (const f of allowed) if (f.ownerId) picked.set(f.id, f)
+    for (const u of used) {
+      const f = byId.get(u.foodId)
+      if (f) picked.set(f.id, f)
+    }
+    for (const f of foodsFromText(answers.foodPreferences ?? '', allowed).found) picked.set(f.id, f)
+    const plantBased = answers.dietRestrictions?.some((x) => x === 'vegetarian' || x === 'vegan')
+    for (const f of allowed) if (isEveryday(f.name) || (plantBased && /tofu/.test(f.searchName))) picked.set(f.id, f)
   }
-  for (const [category, quota] of Object.entries(QUOTA)) {
+  const fill = !onlyHome && picked.size < MIN_EVERYDAY
+  for (const [category, quota] of fill ? Object.entries(QUOTA) : []) {
     const pool = allowed
       .filter((f) => f.category === category && !picked.has(f.id))
       .sort((a, b) => score(b) - score(a) || a.name.length - b.name.length)
@@ -222,6 +239,16 @@ export async function dietDraftContext(db: Db, userId: string, answers: Answers,
 
   const candidates = [...picked.values()].slice(0, MAX_CANDIDATES)
   const byN = new Map(candidates.map((f, i) => [i + 1, f]))
+
+  // What a home-only list still lacks to make a day, so the person knows what to add.
+  const missing: string[] = []
+  if (onlyHome) {
+    if (!candidates.some((f) => f.protein >= 10 && f.protein * 4 >= f.kcal * 0.25)) missing.push('uma fonte de proteína (ovo, frango, carne)')
+    if (!candidates.some((f) => f.carbs >= 15 && f.carbs * 4 >= f.kcal * 0.5)) missing.push('uma fonte de carboidrato (arroz, batata, pão)')
+    if (candidates.length < MIN_HOME_FOODS) missing.push(`pelo menos ${MIN_HOME_FOODS} alimentos`)
+  }
+  const notes = fuelNotes(answers, target, weightKg)
+  if (home.unknown.length) notes.push(`Não achei na tabela: ${home.unknown.join(', ')}. Cadastre pelo código de barras ou pela tabela nutricional para a IA usar.`)
 
   const input = {
     target,
@@ -240,10 +267,11 @@ export async function dietDraftContext(db: Db, userId: string, answers: Answers,
     preferences: answers.foodPreferences ?? '',
     supplements: answers.supplements ?? '',
     budget: answers.budget ?? null,
-    candidates: candidates.map((f, i) => ({ n: i + 1, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, fiber: f.fiber as number | undefined })),
+    home: hasHome ? (onlyHome ? 'only' : 'prefer') : null,
+    candidates: candidates.map((f, i) => ({ n: i + 1, name: f.name, category: f.category, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, fiber: f.fiber as number | undefined, ...(hasHome && home.ids.has(f.id) && { home: true }) })),
   }
 
-  return { input, byN, target, notes: fuelNotes(answers, target, weightKg), mealNames: mealList.map((m) => m.name), enough: candidates.length >= 20 }
+  return { input, byN, target, notes, mealNames: mealList.map((m) => m.name), homeIds: hasHome ? home.ids : null, missing, enough: onlyHome ? missing.length === 0 : candidates.length >= 20 }
 }
 
 export const dietDraftModelSchema = z.object({
@@ -266,12 +294,43 @@ export type DietDraft = {
   totals: Macros
   meals: {
     name: string
-    items: ({ foodId: string; foodName: string; grams: number } & Macros)[]
+    /** `toBuy` = not on the person's list of foods at home. Absent when they have no list. */
+    items: ({ foodId: string; foodName: string; grams: number; toBuy?: boolean } & Macros)[]
   }[]
   warnings: string[]
 }
 
 const clampGrams = (g: number) => Math.min(Math.max(Math.round(g / 5) * 5, 5), 1000)
+
+type PortionFood = { category: string | null; searchName: string; kcal: number; protein: number }
+
+/** Largest portion of one food in one meal that still looks like a meal. Hitting the target never justifies more. */
+export function maxPortion(f: PortionFood) {
+  const dense = f.kcal > 250
+  if (f.protein >= 60) return 60
+  switch (f.category) {
+    case 'Gorduras e óleos':
+      return 20
+    case 'Nozes e sementes':
+    case 'Produtos açucarados':
+      return 40
+    case 'Carnes e derivados':
+    case 'Pescados e frutos do mar':
+      return 300
+    case 'Ovos e derivados':
+      return 250
+    case 'Leite e derivados':
+      return /queijo/.test(f.searchName) ? 100 : dense ? 50 : 500
+    case 'Leguminosas e derivados':
+      return dense ? 40 : 300
+    case 'Verduras, hortaliças e derivados':
+      return dense ? 60 : 400
+    case 'Frutas e derivados':
+      return 300
+    default:
+      return dense ? 150 : 450
+  }
+}
 
 type FitFood = { kcal: number; protein: number; carbs: number; fat: number }
 const MACRO_KEYS = ['kcal', 'proteinG', 'carbsG', 'fatG'] as const
@@ -281,12 +340,13 @@ const MACRO_WEIGHT = { kcal: 1.5, proteinG: 2.5, carbsG: 1, fatG: 1 }
 /**
  * Tunes each portion so the day hits all four macro targets at once (not just calories). Coordinate descent:
  * each food's grams is set to the value that minimises the weighted relative error across kcal/protein/carb/fat,
- * holding the others fixed, repeated until it settles. Bounded to 5-1000 g. Mutates `lines` in place.
+ * holding the others fixed, repeated until it settles. Bounded to 5 g and `maxPortion`. Mutates `lines` in place.
  */
-function fitPortions(lines: { food: FitFood; grams: number }[], target: Macros) {
+function fitPortions(lines: { food: FitFood & PortionFood; grams: number }[], target: Macros) {
   if (lines.length === 0) return
   const per = (f: FitFood) => ({ kcal: f.kcal / 100, proteinG: f.protein / 100, carbsG: f.carbs / 100, fatG: f.fat / 100 })
   const a = lines.map((l) => per(l.food))
+  const max = lines.map((l) => maxPortion(l.food))
   const tgt = { kcal: target.kcal || 1, proteinG: target.proteinG || 1, carbsG: target.carbsG || 1, fatG: target.fatG || 1 }
 
   for (let sweep = 0; sweep < 60; sweep++) {
@@ -300,7 +360,7 @@ function fitPortions(lines: { food: FitFood; grams: number }[], target: Macros) 
         A += w * a[i][m] * a[i][m]
         B += w * a[i][m] * (rest - tgt[m])
       }
-      if (A > 0) lines[i].grams = Math.min(1000, Math.max(5, -B / A))
+      if (A > 0) lines[i].grams = Math.min(max[i], Math.max(5, -B / A))
     }
   }
   for (const l of lines) l.grams = clampGrams(l.grams)
@@ -375,6 +435,7 @@ export function buildDietDraft(ctx: Awaited<ReturnType<typeof dietDraftContext>>
           foodId: l.food.id,
           foodName: l.food.name,
           grams: l.grams,
+          ...(ctx.homeIds && !ctx.homeIds.has(l.food.id) && { toBuy: true }),
           kcal: Math.round(x.kcal),
           proteinG: round1(x.proteinG),
           carbsG: round1(x.carbsG),
@@ -409,6 +470,7 @@ export function mealItemsFromModel(ctx: Awaited<ReturnType<typeof dietDraftConte
       foodId: food.id,
       foodName: food.name,
       grams: g,
+      ...(ctx.homeIds && !ctx.homeIds.has(food.id) && { toBuy: true }),
       kcal: Math.round((food.kcal * g) / 100),
       proteinG: round1((food.protein * g) / 100),
       carbsG: round1((food.carbs * g) / 100),

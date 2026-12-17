@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Page, PageTitle } from '../../components/AppLayout'
 import { AiConsent } from '../../components/AiConsent'
+import { HomeFoods, ShoppingList, useHomeFoods } from '../../components/HomeFoods'
 import { MacroBars } from '../../components/MacroBars'
 import { Button, ErrorText } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
@@ -10,7 +11,7 @@ import { AI_DIET_DRAFT_DISCLAIMER, aiErrorMessage, type AiProfile, type DietDraf
 import type { ProfileResponse } from '../../lib/types'
 import { Loading, Offline, useApi } from '../../lib/useApi'
 
-type Result = { status: 'ok'; cached: boolean; insight: Insight<DietDraft> } | { status: 'insufficient_data' }
+type Result = { status: 'ok'; cached: boolean; insight: Insight<DietDraft> } | { status: 'insufficient_data'; missing?: string[] }
 
 function Preview({ insight }: { insight: Insight<DietDraft> }) {
   const navigate = useNavigate()
@@ -49,6 +50,8 @@ function Preview({ insight }: { insight: Insight<DietDraft> }) {
         goal={profile.data?.goal ?? null}
       />
 
+      <ShoppingList meals={draft.meals} />
+
       {draft.meals.map((meal) => (
         <section key={meal.name} className="card p-4">
           <div className="mb-1 flex items-center justify-between">
@@ -85,12 +88,14 @@ export function DietDraftPage() {
   const latest = saved.data?.insights.find((i) => i.status === 'ready')
   const result: Result | null = fresh ?? (latest ? { status: 'ok', cached: true, insight: latest } : null)
   const answers = profile.data?.answers
+  const home = useHomeFoods(answers)
   const hasDietAnswers = !!answers && (!!answers.mealsPerDay || !!answers.dietRestrictions?.length || !!answers.allergies || !!answers.dislikedFoods)
 
   async function generate() {
     setLoading(true)
     setError('')
     try {
+      await home.save()
       setFresh(await api<Result>('/ai/drafts/diet', { method: 'POST', body: {} }))
     } catch (e) {
       setError(aiErrorMessage(e))
@@ -116,9 +121,10 @@ export function DietDraftPage() {
           <p className="text-sm text-zinc-500">
             A IA monta um dia de alimentação a partir da sua meta de calorias e macros, que é calculada pelo app. {!hasDietAnswers && 'Responda o questionário para ela respeitar suas restrições e alergias.'}
           </p>
+          <HomeFoods home={home} />
           <Button onClick={generate} disabled={loading}>{loading ? 'Montando…' : result?.status === 'ok' ? 'Gerar outro rascunho' : 'Gerar rascunho'}</Button>
           <ErrorText>{error}</ErrorText>
-          {result?.status === 'insufficient_data' && <p className="card p-5 text-sm text-zinc-400">Poucos alimentos disponíveis com as suas restrições.</p>}
+          {result?.status === 'insufficient_data' && <p className="card p-5 text-sm text-zinc-400">{result.missing?.length ? `Com o que você marcou em casa ainda falta: ${result.missing.join('; ')}. Marque mais alimentos ou escolha "Priorizar".` : 'Poucos alimentos disponíveis com as suas restrições.'}</p>}
           {result?.status === 'ok' && <Preview key={result.insight.id} insight={result.insight} />}
           <p className="text-center text-xs leading-relaxed text-muted">{AI_DIET_DRAFT_DISCLAIMER}</p>
         </>

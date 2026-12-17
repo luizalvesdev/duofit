@@ -1,5 +1,5 @@
 import { zValidator } from '@hono/zod-validator'
-import { and, asc, desc, eq, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { createDb } from '../db/client'
@@ -12,11 +12,12 @@ import { applyDietDraft, applyDietReview, applyWorkoutChat, applyWorkoutDraft } 
 import { AiError, HttpError } from '../lib/ai/errors'
 import { weekContext } from '../lib/ai/context'
 import { buildDietReview, dietPlanContext, dietReviewModelSchema } from '../lib/ai/diet'
-import { allergyFilter, buildDietDraft, dietDraftContext, dietDraftModelSchema, improveMealSchema, macroWarnings, mealItemsFromModel, sumItems, type DietDraft, type DuoDietDraft, type DuoMember } from '../lib/ai/dietDraft'
+import { ownFoodKey, STAPLE_GROUPS, withSharedHome } from '../lib/ai/homeFoods'
+import { allergyFilter, eaterFilter, buildDietDraft, dietDraftContext, dietDraftModelSchema, improveMealSchema, macroWarnings, mealItemsFromModel, sumItems, type DietDraft, type DuoDietDraft, type DuoMember } from '../lib/ai/dietDraft'
 import { hashInput } from '../lib/ai/guard'
 import { DIET_DRAFT_TASK, DIET_LABEL_TASK, DIET_MEAL_TASK, DIET_TASK, PING_TASK, PROMPT_VERSION, systemFor, WEEK_TASK, WORKOUT_CHAT_TASK, WORKOUT_TASK } from '../lib/ai/prompts'
 import { buildWorkoutChat, chatMessageSchema, workoutChatContext, workoutChatModelSchema } from '../lib/ai/workoutChat'
-import { answersSchema } from '../lib/ai/questionnaire'
+import { answersSchema, type Answers } from '../lib/ai/questionnaire'
 import { cachedInsight, guardedUser } from '../lib/ai/run'
 import { weekReviewSchema } from '../lib/ai/schemas'
 import { buildWorkoutDraft, missingWorkoutAnswers, workoutDraftContext, workoutDraftModelSchema } from '../lib/ai/workout'
@@ -76,6 +77,24 @@ export const aiRoutes = new Hono<AppEnv>()
       .onConflictDoUpdate({ target: aiProfiles.userId, set: { answers: nextAnswers, consentAt, updatedAt: new Date() } })
 
     return c.json({ consentAt, answers: nextAnswers })
+  })
+  // Everyday foods to tick as "at home", without the ones the person can't or won't eat, plus their own products.
+  .get('/home-foods', async (c) => {
+    const db = createDb(c.env.DATABASE_URL)
+    const userId = c.get('userId')
+    const [[profile], own] = await Promise.all([
+      db.select({ answers: aiProfiles.answers }).from(aiProfiles).where(eq(aiProfiles.userId, userId)),
+      db.select({ id: foods.id, name: foods.name, searchName: foods.searchName }).from(foods).where(eq(foods.ownerId, userId)).orderBy(asc(foods.name)).limit(60),
+    ])
+    const canEat = eaterFilter((profile?.answers ?? {}) as Answers)
+    const table = await db
+      .select({ name: foods.name, category: foods.category, searchName: foods.searchName })
+      .from(foods)
+      .where(and(isNull(foods.ownerId), inArray(foods.name, STAPLE_GROUPS.flatMap((g) => g.items.flatMap((i) => i.names)))))
+    const edible = new Set(table.filter(canEat).map((f) => f.name))
+    const groups = STAPLE_GROUPS.map((g) => ({ title: g.title, items: g.items.filter((i) => i.names.some((n) => edible.has(n))).map(({ key, label }) => ({ key, label })) }))
+    const mine = own.filter((f) => canEat({ category: null, searchName: f.searchName })).map((f) => ({ key: ownFoodKey(f.id), label: f.name }))
+    return c.json({ groups: [...(mine.length ? [{ title: 'Seus produtos cadastrados', items: mine }] : []), ...groups].filter((g) => g.items.length) })
   })
   .get(
     '/insights',
@@ -273,7 +292,7 @@ export const aiRoutes = new Hono<AppEnv>()
     const { answers, profile } = await guardedUser(db, userId)
 
     const ctx = await dietDraftContext(db, userId, answers, profile)
-    if (!ctx.enough) return c.json({ status: 'insufficient_data' as const })
+    if (!ctx.enough) return c.json({ status: 'insufficient_data' as const, missing: ctx.missing })
 
     const { insight, cached } = await cachedInsight(db, {
       userId,
@@ -319,8 +338,10 @@ export const aiRoutes = new Hono<AppEnv>()
     )
 
     // One complete, balanced plan per member (each hits their own macros), shown side by side.
-    const contexts = await Promise.all(members.map((m) => dietDraftContext(db, m.userId, m.answers, m.profile)))
-    if (contexts.some((ctx) => !ctx.enough)) return c.json({ status: 'insufficient_data' as const })
+    const contexts = await Promise.all(
+      members.map((m) => dietDraftContext(db, m.userId, withSharedHome(m.answers, members.filter((o) => o !== m).map((o) => o.answers)), m.profile)),
+    )
+    if (contexts.some((ctx) => !ctx.enough)) return c.json({ status: 'insufficient_data' as const, missing: [...new Set(contexts.flatMap((ctx) => ctx.missing))] })
 
     const { insight, cached } = await cachedInsight(db, {
       userId,
@@ -395,7 +416,8 @@ export const aiRoutes = new Hono<AppEnv>()
       if (!meal) return c.json({ error: 'not_found' }, 404)
 
       const { answers, profile } = await guardedUser(db, targetUserId!)
-      const ctx = await dietDraftContext(db, targetUserId!, answers, profile)
+      const partners = await Promise.all((members ?? []).filter((m) => m.userId !== targetUserId).map((m) => guardedUser(db, m.userId)))
+      const ctx = await dietDraftContext(db, targetUserId!, withSharedHome(answers, partners.map((p) => p.answers)), profile)
 
       // Explicit override: foods the user names in the instruction are added to the candidates even when their
       // restrictions would normally exclude them — they asked for this specific food in this specific meal.
@@ -441,6 +463,7 @@ export const aiRoutes = new Hono<AppEnv>()
             servingName: p.servingGrams ? `1 porção (${p.servingGrams}g)` : null,
           })
           .returning({ id: foods.id })
+        ctx.homeIds?.add(row.id)
         const n = ctx.input.candidates.length + 1
         ctx.byN.set(n, { id: row.id, name: p.name, searchName: searchable(p.name), category: null, ownerId: targetUserId!, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, fiber: 0 })
         ctx.input.candidates.push({ n, name: p.name, category: null, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, fiber: undefined })

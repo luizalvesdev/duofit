@@ -36,6 +36,10 @@ export const answersSchema = z
     dislikedFoods: z.string().max(300),
     foodPreferences: z.string().max(300),
     supplements: z.string().max(300),
+    // Foods the person has at home: staple keys (lib/ai/homeFoods.ts) or their own foods, plus free text.
+    homeFoods: z.array(z.string().max(50)).max(150),
+    homeFoodsExtra: z.string().max(300),
+    homeOnly: z.boolean(),
     budget: z.enum(['low', 'medium', 'high']),
     screening: z.object({
       pregnantOrNursing: z.boolean(),

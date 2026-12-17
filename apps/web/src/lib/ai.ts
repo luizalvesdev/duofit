@@ -40,6 +40,9 @@ export type Answers = Partial<{
   dislikedFoods: string
   foodPreferences: string
   supplements: string
+  homeFoods: string[]
+  homeFoodsExtra: string
+  homeOnly: boolean
   budget: 'low' | 'medium' | 'high'
   screening: { pregnantOrNursing: boolean; eatingDisorderHistory: boolean; relevantMedicalCondition: boolean; relevantMedication: boolean }
 }>
@@ -158,7 +161,7 @@ export type DietDraft = {
   rationale: string
   target: Macros
   totals: Macros
-  meals: { name: string; items: ({ foodId: string; foodName: string; grams: number } & Macros)[] }[]
+  meals: { name: string; items: ({ foodId: string; foodName: string; grams: number; toBuy?: boolean } & Macros)[] }[]
   warnings: string[]
 }
 

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { Page, PageTitle } from '../../components/AppLayout'
 import { AiConsent } from '../../components/AiConsent'
 import { PhotoInput, Scanner } from '../../components/FoodSearch'
+import { HomeFoods, ShoppingList, useHomeFoods } from '../../components/HomeFoods'
 import { NumericInput } from '../../components/NumericInput'
 import { Button, ErrorText, Input } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
@@ -18,7 +19,7 @@ import type { Campaign } from './types'
 type Gap = 'consent' | 'profile' | 'goal' | 'weight'
 type Result =
   | { status: 'ok'; cached: boolean; insight: Insight<DuoDietDraft> }
-  | { status: 'insufficient_data' }
+  | { status: 'insufficient_data'; missing?: string[] }
   | { status: 'incomplete'; members: { name: string; missing: Gap[] }[] }
 type Member = DuoDietDraft['members'][number]
 
@@ -56,6 +57,7 @@ function MemberColumn({ member, onImprove }: { member: Member; onImprove: (mealN
       {(member.warnings ?? []).map((w) => (
         <p key={w} className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{w}</p>
       ))}
+      <ShoppingList meals={member.meals ?? []} />
       {(member.meals ?? []).map((meal) => (
         <div key={meal.name} className="grid gap-1">
           <div className="flex items-center justify-between gap-2">
@@ -285,6 +287,7 @@ export function DuoDietPage() {
   const latest = saved.data?.insights.find((i) => i.status === 'ready' && Array.isArray(i.output.members?.[0]?.meals))
   const result: Result | null = fresh ?? (latest ? { status: 'ok', cached: true, insight: latest } : null)
   const answers = profile.data?.answers
+  const home = useHomeFoods(answers)
   const hasDietAnswers = !!answers && (!!answers.mealsPerDay || !!answers.dietRestrictions?.length || !!answers.allergies || !!answers.dislikedFoods)
 
   async function generate() {
@@ -292,6 +295,7 @@ export function DuoDietPage() {
     setLoading(true)
     setError('')
     try {
+      await home.save()
       setFresh(await api<Result>('/ai/drafts/diet-duo', { method: 'POST', body: { campaignId: campaign.id } }))
     } catch (e) {
       setError(aiErrorMessage(e))
@@ -328,6 +332,7 @@ export function DuoDietPage() {
             <p className="text-sm text-zinc-500">A IA monta um plano completo para cada um, lado a lado, batendo as metas de cada pessoa.</p>
             <Link to="/ia/questionario?next=/dupla/dieta" className="shrink-0 text-sm text-lime-400">{hasDietAnswers ? 'Editar respostas' : 'Questionário'}</Link>
           </header>
+          <HomeFoods home={home} />
           <Button onClick={generate} disabled={loading}>{loading ? 'Montando…' : result?.status === 'ok' ? 'Gerar outro rascunho' : 'Gerar rascunho'}</Button>
           <ErrorText>{error}</ErrorText>
           {result?.status === 'incomplete' && (
@@ -339,7 +344,7 @@ export function DuoDietPage() {
               <p className="text-zinc-500">Cada um resolve na própria conta: perfil e meta em <Link to="/perfil" className="text-lime-400">Perfil</Link>, peso e consentimento da IA no app.</p>
             </div>
           )}
-          {result?.status === 'insufficient_data' && <p className="card p-5 text-sm text-zinc-400">Poucos alimentos disponíveis com as restrições de um dos dois.</p>}
+          {result?.status === 'insufficient_data' && <p className="card p-5 text-sm text-zinc-400">{result.missing?.length ? `Com o que você marcou em casa ainda falta: ${result.missing.join('; ')}. Marque mais alimentos ou escolha "Priorizar".` : 'Poucos alimentos disponíveis com as restrições de um dos dois.'}</p>}
           {result?.status === 'ok' && <Preview key={result.insight.id} insight={result.insight} campaign={campaign} />}
           <p className="text-center text-xs leading-relaxed text-muted">{AI_DIET_DRAFT_DISCLAIMER}</p>
         </>

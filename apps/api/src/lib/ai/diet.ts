@@ -5,6 +5,7 @@ import { foods } from '../../db/schema'
 import { activeMeals, loadPlan } from '../../routes/diet'
 import { currentGoal } from '../stats'
 import { searchable } from '../search'
+import { isEveryday } from './homeFoods'
 import { allergyFilter, eaterFilter } from './dietDraft'
 import type { Answers } from './questionnaire'
 
@@ -53,7 +54,11 @@ async function candidatesFor(db: Db, userId: string, food: { id: string; categor
       sql`abs(${foods.kcal} - ${food.kcal}) / 10 + abs(${foods.protein} - ${food.protein}) + abs(${foods.carbs} - ${food.carbs}) + abs(${foods.fat} - ${food.fat})`,
     )
     .limit(CANDIDATE_POOL)
-  return rows.filter(canEat).slice(0, CANDIDATES_PER_ITEM)
+  // Closest macros first, but everyday foods ahead of the ones almost nobody has at home.
+  return rows
+    .filter(canEat)
+    .sort((a, b) => Number(isEveryday(b.name)) - Number(isEveryday(a.name)))
+    .slice(0, CANDIDATES_PER_ITEM)
 }
 
 /**
